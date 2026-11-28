@@ -3,8 +3,7 @@ package foundry.veil.api.client.render;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.vertex.PoseStack;
 import foundry.veil.api.client.render.framebuffer.AdvancedFbo;
-import foundry.veil.impl.client.render.wrapper.DSAVanillaAdvancedFboWrapper;
-import foundry.veil.impl.client.render.wrapper.LegacyVanillaAdvancedFboWrapper;
+import foundry.veil.impl.client.render.framebuffer.RenderTargetFbo;
 import net.minecraft.client.renderer.culling.Frustum;
 
 import java.util.function.Supplier;
@@ -47,6 +46,9 @@ public interface VeilRenderBridge {
      * @return A new advanced fbo that wraps the target in the api
      */
     static AdvancedFbo wrap(RenderTarget renderTarget) {
+        if (renderTarget instanceof foundry.veil.impl.client.render.framebuffer.AdvancedFboImpl.Wrapper wrapper) {
+            return wrapper.fbo();
+        }
         return VeilRenderBridge.wrap(() -> renderTarget);
     }
 
@@ -57,6 +59,6 @@ public interface VeilRenderBridge {
      * @return A new advanced fbo that wraps the target in the api
      */
     static AdvancedFbo wrap(Supplier<RenderTarget> renderTargetSupplier) {
-        return VeilRenderSystem.directStateAccessSupported() ? new DSAVanillaAdvancedFboWrapper(renderTargetSupplier) : new LegacyVanillaAdvancedFboWrapper(renderTargetSupplier);
+        return new RenderTargetFbo(renderTargetSupplier);
     }
 }

@@ -2,13 +2,15 @@ package foundry.veil.api.resource;
 
 import com.mojang.serialization.Lifecycle;
 import foundry.veil.mixin.registry.accessor.RegistryDataAccessor;
-import net.minecraft.util.Util;
+import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.resources.Identifier;
 import net.minecraft.resources.RegistryDataLoader;
+import net.minecraft.resources.RegistryLoadTask;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceManagerRegistryLoadTask;
 import net.minecraft.server.packs.resources.ResourceManager;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
@@ -16,7 +18,6 @@ import org.jetbrains.annotations.Nullable;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -32,7 +33,15 @@ import java.util.stream.Collectors;
  */
 public class VeilDynamicRegistry {
 
-    private static final ThreadLocal<Boolean> LOADING = ThreadLocal.withInitial(() -> false);
+    private static final ScopedValue<ResourceKey<? extends Registry<?>>> LOADING = ScopedValue.newInstance();
+
+    /** A safe initial snapshot for clients that query a registry before the first successful reload. */
+    @ApiStatus.Internal
+    public static RegistryAccess emptyRegistries(Collection<RegistryDataLoader.RegistryData<?>> registries) {
+        return new RegistryAccess.ImmutableRegistryAccess(registries.stream()
+                .map(data -> new MappedRegistry<>(data.key(), Lifecycle.stable()))
+                .toList()).freeze();
+    }
 
     /**
      * Loads the specified registries from the normal registry folder.
@@ -42,32 +51,38 @@ public class VeilDynamicRegistry {
      * @param executor        The executor to load all registries on
      * @return All loaded registries and their errors
      */
-    @SuppressWarnings("RedundantOperationOnEmptyContainer")
     public static CompletableFuture<Data> loadRegistries(ResourceManager resourceManager, Collection<RegistryDataLoader.RegistryData<?>> registries, Executor executor) {
         Map<ResourceKey<?>, Exception> errors = new ConcurrentHashMap<>();
-        List<RegistryDataLoader.Loader<?>> loaders = registries.stream()
-                .<RegistryDataLoader.Loader<?>>map(data -> ((RegistryDataAccessor) (Object) data).invokeCreate(Lifecycle.stable(), errors))
+        List<RegistryLoadTask<?>> tasks = registries.stream()
+                .<RegistryLoadTask<?>>map(data -> new LoadTask<>(data, errors, resourceManager))
                 .toList();
-        RegistryOps.RegistryInfoLookup ctx = RegistryDataLoader.createContext(RegistryAccess.EMPTY, loaders);
-        return Util.sequence(loaders.stream().map(loader -> CompletableFuture.supplyAsync(() -> {
-            LOADING.set(true);
-            loader.loadFromResources(resourceManager, ctx);
-            LOADING.set(false);
-
-            Registry<?> registry = loader.registry();
-
-            try {
-                registry.freeze();
-            } catch (Exception e) {
-                errors.put(registry.key(), e);
+        RegistryOps.RegistryInfoLookup context = RegistryDataAccessor.invokeCreateContext(List.of(), tasks);
+        CompletableFuture<?>[] loads = tasks.stream().map(task -> task.load(context, executor)).toArray(CompletableFuture[]::new);
+        return CompletableFuture.allOf(loads).thenApplyAsync(unused -> {
+            // No registry may freeze while another decoder can still request forward references.
+            long frozen = tasks.stream().filter(task -> task.freezeRegistry(errors)).count();
+            // A malformed entry can be skipped. A broken registry cannot: even validators may
+            // follow references into it. Don't validate or publish a partially frozen group.
+            if (frozen != tasks.size()) {
+                return new Data(RegistryAccess.EMPTY, Map.copyOf(errors));
             }
+            List<? extends Registry<?>> validated = tasks.stream().flatMap(task -> task.validateRegistry(errors).stream()).toList();
+            RegistryAccess access = validated.size() == tasks.size() ? new RegistryAccess.ImmutableRegistryAccess(validated).freeze() : RegistryAccess.EMPTY;
+            return new Data(access, Map.copyOf(errors));
+        }, executor);
+    }
 
-            if (loader.data().requiredNonEmpty() && registry.size() == 0) {
-                errors.put(registry.key(), new IllegalStateException("Registry must be non-empty"));
-            }
+    private static final class LoadTask<T> extends ResourceManagerRegistryLoadTask<T> {
+        private LoadTask(RegistryDataLoader.RegistryData<T> data, Map<ResourceKey<?>, Exception> errors, ResourceManager resources) {
+            super(data, Lifecycle.stable(), errors, resources);
+        }
 
-            return registry;
-        }, executor)).toList()).thenApply(list -> new Data(new RegistryAccess.ImmutableRegistryAccess(list).freeze(), Collections.unmodifiableMap(errors)));
+        @Override
+        public CompletableFuture<?> load(RegistryOps.RegistryInfoLookup context, Executor executor) {
+            // Elements are located in load() itself; tags are located later on an executor thread.
+            ScopedValue.Carrier scope = ScopedValue.where(LOADING, this.registryKey());
+            return scope.call(() -> super.load(context, command -> executor.execute(() -> scope.run(command))));
+        }
     }
 
     /**
@@ -83,7 +98,7 @@ public class VeilDynamicRegistry {
 
         StringWriter stringWriter = new StringWriter();
         PrintWriter printWriter = new PrintWriter(stringWriter);
-        Map<Identifier, Map<Identifier, Exception>> sortedErrors = errors.entrySet().stream().collect(Collectors.groupingBy(entry -> entry.getKey().registry(), Collectors.toMap(entry -> entry.getKey().location(), Map.Entry::getValue)));
+        Map<Identifier, Map<Identifier, Exception>> sortedErrors = errors.entrySet().stream().collect(Collectors.groupingBy(entry -> entry.getKey().registry(), Collectors.toMap(entry -> entry.getKey().identifier(), Map.Entry::getValue)));
         sortedErrors.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(registryError -> {
             printWriter.printf("%n> %d Errors in registry %s:", registryError.getValue().size(), registryError.getKey());
             registryError.getValue().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(elementError -> {
@@ -100,13 +115,18 @@ public class VeilDynamicRegistry {
 
     @ApiStatus.Internal
     public static boolean isLoading() {
-        return LOADING.get();
+        return LOADING.isBound();
+    }
+
+    @ApiStatus.Internal
+    public static boolean isLoading(ResourceKey<? extends Registry<?>> registryKey) {
+        return LOADING.isBound() && LOADING.get() == registryKey;
     }
 
     /**
      * Stored data about loaded dynamic registries.
      *
-     * @param registryAccess The created registry access
+     * @param registryAccess The created registry access, or {@link RegistryAccess#EMPTY} if freezing or validation failed
      * @param errors         Any errors thrown while loading registries
      * @since 1.0.0
      */

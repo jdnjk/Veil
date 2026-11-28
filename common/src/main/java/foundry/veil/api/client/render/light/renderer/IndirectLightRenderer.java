@@ -16,7 +16,8 @@
 //import foundry.veil.api.client.render.vertex.VertexArrayBuilder;
 //import net.minecraft.client.Minecraft;
 //import net.minecraft.resources.Identifier;
-//import net.minecraft.util.profiling.ProfilerFiller;
+//import net.minecraft.util.profiling.Profiler;
+import net.minecraft.util.profiling.ProfilerFiller;
 //import org.joml.Vector3dc;
 //import org.joml.Vector4fc;
 //import org.lwjgl.system.MemoryStack;
@@ -268,7 +269,7 @@
 //
 //    @Override
 //    public void prepareLights(LightRenderer lightRenderer, Set<T> lights, Set<T> removedLights, CullFrustum frustum) {
-//        ProfilerFiller profiler = Minecraft.getInstance().getProfiler();
+//        ProfilerFiller profiler = Profiler.get();
 //        RenderSystem.glBindBuffer(GL_ARRAY_BUFFER, this.instancedVbo);
 //
 //        profiler.push("resize");

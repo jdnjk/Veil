@@ -1,6 +1,6 @@
 package foundry.veil.api.client.render.post.stage;
 
-import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.pipeline.CompareOp;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.MapCodec;
@@ -21,7 +21,7 @@ public record DepthFunctionPostStage(DepthFunc func) implements PostPipeline {
 
     @Override
     public void apply(Context context) {
-        RenderSystem.depthFunc(this.func.getId());
+        context.setDepthFunction(this.func.compareOp());
     }
 
     @Override
@@ -52,6 +52,20 @@ public record DepthFunctionPostStage(DepthFunc func) implements PostPipeline {
 
         DepthFunc(int id) {
             this.id = id;
+        }
+
+        // The original pipeline used forward depth; RenderPearl uses reversed depth.
+        public CompareOp compareOp() {
+            return switch (this) {
+                case NEVER -> CompareOp.NEVER_PASS;
+                case LESS -> CompareOp.GREATER_THAN;
+                case EQUAL -> CompareOp.EQUAL;
+                case LEQUAL -> CompareOp.GREATER_THAN_OR_EQUAL;
+                case GREATER -> CompareOp.LESS_THAN;
+                case NOTEQUAL -> CompareOp.NOT_EQUAL;
+                case GEQUAL -> CompareOp.LESS_THAN_OR_EQUAL;
+                case ALWAYS -> CompareOp.ALWAYS_PASS;
+            };
         }
 
         /**

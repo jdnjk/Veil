@@ -1,16 +1,12 @@
 package foundry.veil.impl.client.render.light;
 
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.BufferBuilder;
-import com.mojang.blaze3d.vertex.DefaultVertexFormat;
-import com.mojang.blaze3d.vertex.MeshData;
+import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import foundry.veil.Veil;
 import foundry.veil.api.client.render.light.data.PointLightData;
 import foundry.veil.api.client.render.light.renderer.*;
 import foundry.veil.api.client.render.rendertype.VeilRenderType;
-import foundry.veil.api.client.render.vertex.VertexArray;
-import foundry.veil.api.client.render.vertex.VertexArrayBuilder;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.ApiStatus;
@@ -26,21 +22,9 @@ public class InstancedPointLightRenderer extends InstancedLightRenderer<PointLig
     private static final Identifier INSCATTERING_RENDER_TYPE = Veil.veilPath("light/inscattering/point");
 
     public InstancedPointLightRenderer() {
-        super(Float.BYTES * 9);
-    }
-
-    @Override
-    protected MeshData createMesh() {
-        BufferBuilder builder = RenderSystem.renderThreadTesselator().begin(VertexFormat.Mode.TRIANGLE_STRIP, DefaultVertexFormat.POSITION);
-        LightTypeRenderer.createInvertedCube(builder);
-        return builder.buildOrThrow();
-    }
-
-    @Override
-    protected void setupBufferState(VertexArrayBuilder builder) {
-        builder.setVertexAttribute(1, VertexArray.INSTANCE_BUFFER, 3, VertexArrayBuilder.DataType.FLOAT, false, 0); // LightPosition
-        builder.setVertexAttribute(2, VertexArray.INSTANCE_BUFFER, 3, VertexArrayBuilder.DataType.FLOAT, false, Float.BYTES * 3); // Color
-        builder.setVertexAttribute(3, VertexArray.INSTANCE_BUFFER, 3, VertexArrayBuilder.DataType.FLOAT, false, Float.BYTES * 6); // distance/occlusion/in-scatting
+        super(VertexFormat.builder(1).addAttribute("LightPosition", GpuFormat.RGB32_FLOAT)
+                .addAttribute("Color", GpuFormat.RGB32_FLOAT)
+                .addAttribute("Settings", GpuFormat.RGB32_FLOAT).build());
     }
 
     @Override
@@ -54,15 +38,10 @@ public class InstancedPointLightRenderer extends InstancedLightRenderer<PointLig
     }
 
     @Override
-    public void uploadVoxelGridUniforms(int voxelGridTexture, Vector3fc voxelGridOrigin) {
-        RenderType renderType = VeilRenderType.get(RENDER_TYPE);
-        if (renderType == null) {
-            return;
-        }
-
-        Identifier veilShaderId = VeilRenderType.getShards(renderType).veilShaderId();
-        if (veilShaderId != null) {
-            DDALightRenderer.uploadVoxelGridUniforms(veilShaderId, voxelGridTexture, voxelGridOrigin);
+    public void uploadVoxelGridUniforms(GpuTextureView voxelGridTexture, Vector3fc voxelGridOrigin) {
+        for (Identifier id : List.of(RENDER_TYPE, INSCATTERING_RENDER_TYPE)) {
+            RenderType type = VeilRenderType.get(id);
+            if (type != null) DDALightRenderer.uploadVoxelGridUniforms(VeilRenderType.getShader(type), voxelGridTexture, voxelGridOrigin);
         }
     }
 }

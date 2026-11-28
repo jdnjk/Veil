@@ -1,13 +1,13 @@
 package foundry.veil.api.client.property.properties;
 
-import com.mojang.renderpearl.backend.opengl.Uniform;
 import foundry.veil.api.client.property.Property;
 import foundry.veil.api.client.registry.PropertyRegistry;
+import foundry.veil.api.client.render.shader.program.ShaderProgram;
+import foundry.veil.api.client.render.shader.uniform.ShaderUniform;
 import foundry.veil.api.flare.modifier.PropertyModifier;
 import gg.moonflower.molangcompiler.api.MolangEnvironment;
 import gg.moonflower.molangcompiler.api.MolangExpression;
 import gg.moonflower.molangcompiler.api.MolangRuntime;
-import net.minecraft.client.renderer.ShaderInstance;
 import org.joml.Vector2f;
 import org.joml.Vector2fc;
 
@@ -20,10 +20,10 @@ public class Vec2Property extends Property<Vector2f> {
     }
 
     @Override
-    public void applyValue(String name, ShaderInstance shader) {
-        Uniform uniform = shader.getUniform(name);
+    public void applyValue(String name, ShaderProgram shader) {
+        ShaderUniform uniform = shader.getUniform(name);
         if (uniform != null) {
-            uniform.set(this.overrideValue.x, this.overrideValue.y);
+            uniform.setVector(this.overrideValue.x, this.overrideValue.y);
         }
     }
 

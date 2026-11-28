@@ -12,17 +12,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(Registries.class)
 public class RegistriesMixin {
 
-    @Inject(method = "elementsDirPath", at = @At("HEAD"), cancellable = true)
-    private static void veilElementsPath(ResourceKey<? extends Registry<?>> pRegistryKey, CallbackInfoReturnable<String> cir) {
-        if (VeilDynamicRegistry.isLoading()) {
-            cir.setReturnValue(pRegistryKey.location().getPath());
-        }
-    }
-
-    @Inject(method = "tagsDirPath", at = @At("HEAD"), cancellable = true)
-    private static void veilTagsPath(ResourceKey<? extends Registry<?>> pRegistryKey, CallbackInfoReturnable<String> cir) {
-        if (VeilDynamicRegistry.isLoading()) {
-            cir.setReturnValue(pRegistryKey.location().getPath());
+    @Inject(method = "registryDirPath", at = @At("HEAD"), cancellable = true)
+    private static void veilRegistryPath(ResourceKey<? extends Registry<?>> registryKey, CallbackInfoReturnable<String> cir) {
+        if (VeilDynamicRegistry.isLoading(registryKey)) {
+            // Keep the vanilla asset layout; tagsDirPath adds its own "tags/" prefix.
+            cir.setReturnValue(registryKey.identifier().getPath());
         }
     }
 }

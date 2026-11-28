@@ -1,48 +1,42 @@
 package foundry.veil.api.client.render.vertex;
 
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
 import com.mojang.renderpearl.api.vertex.VertexFormatElement;
 
-import java.util.Arrays;
-
-import static com.mojang.renderpearl.api.vertex.VertexFormatElement.*;
-
 public class VeilVertexFormat {
 
-    public static final VertexFormatElement BONE_INDEX = register(0, VertexFormatElement.Type.USHORT, VertexFormatElement.Usage.GENERIC, 1);
-
-    // todo: padding???
-    public static final VertexFormat SKINNED_MESH = VertexFormat.builder()
-            .add("Position", POSITION)
-            .add("Color", COLOR)
-            .add("UV0", UV0) // texture coordinates
-            .add("UV1", UV1) // lightmap coordinates
-            .add("UV2", UV2) // overlay coordinates
-            .add("Normal", NORMAL)
-            .add("BoneIndex", BONE_INDEX)
+    /**
+     * Skin mesh vertex data.
+     * <br>
+     * In 26.3 the vertex element type/usage enums are gone and every element is described by a
+     * {@link GpuFormat}. The formats below mirror the vanilla {@link DefaultVertexFormat} equivalents so the
+     * semantics ({@code Position}, {@code Color}, {@code UV0}, ...) are still supplied by the element name.
+     */
+    public static final VertexFormat SKINNED_MESH = VertexFormat.builder(0)
+            .addAttribute(DefaultVertexFormat.POSITION_SEMANTIC_NAME, GpuFormat.RGB32_FLOAT)
+            .addAttribute(DefaultVertexFormat.COLOR_SEMANTIC_NAME, GpuFormat.RGBA8_UNORM)
+            .addAttribute(DefaultVertexFormat.UV0_SEMANTIC_NAME, GpuFormat.RG32_FLOAT) // texture coordinates
+            .addAttribute(DefaultVertexFormat.UV1_SEMANTIC_NAME, GpuFormat.RG16_SINT) // lightmap coordinates
+            .addAttribute(DefaultVertexFormat.UV2_SEMANTIC_NAME, GpuFormat.RG16_SINT) // overlay coordinates
+            .addAttribute(DefaultVertexFormat.NORMAL_SEMANTIC_NAME, GpuFormat.RGBA8_SNORM)
+            // 2 bytes of bone index + 2 bytes padding so the vertex size stays 4 byte aligned, as required by VertexFormat
+            .addAttribute("BoneIndex", 4, GpuFormat.R16_UINT)
             .build();
-    public static final VertexFormat QUASAR_PARTICLE = VertexFormat.builder()
-            .add("Position", POSITION)
-            .add("Normal", NORMAL)
+    /** Contains all shell attributes including normals and overlay UVs; 26.3's terrain BLOCK omits both. */
+    public static final VertexFormat FLARE_SHELL = DefaultVertexFormat.ENTITY;
+
+    public static final VertexFormat QUASAR_PARTICLE = VertexFormat.builder(0)
+            .addAttribute(DefaultVertexFormat.POSITION_SEMANTIC_NAME, GpuFormat.RGB32_FLOAT)
+            .addAttribute(DefaultVertexFormat.NORMAL_SEMANTIC_NAME, GpuFormat.RGBA8_SNORM)
             .build();
 
     /**
-     * Registers a new vertex format element by assigning it to the next open ID, expanding the array if necessary.
-     *
-     * @param index The index of the element
-     * @param type  The type of data to store
-     * @param usage The way the element is used
-     * @param count The number of components
-     * @return A new element
+     * The bone index element of {@link #SKINNED_MESH}.
+     * <br>
+     * XXX: Since 26.3 there is no global element registry anymore, so this is no longer a newly registered element but
+     * the element instance used by {@link #SKINNED_MESH}.
      */
-    public static VertexFormatElement register(int index, VertexFormatElement.Type type, VertexFormatElement.Usage usage, int count) {
-        for (int i = 0; i < VertexFormatElement.BY_ID.length; i++) {
-            if (VertexFormatElement.BY_ID[i] == null) {
-                return VertexFormatElement.register(i, index, type, usage, count);
-            }
-        }
-
-        VertexFormatElement.BY_ID = Arrays.copyOf(VertexFormatElement.BY_ID, VertexFormatElement.BY_ID.length + 1);
-        return VertexFormatElement.register(VertexFormatElement.BY_ID.length - 2, index, type, usage, count);
-    }
+    public static final VertexFormatElement BONE_INDEX = SKINNED_MESH.getElement("BoneIndex");
 }

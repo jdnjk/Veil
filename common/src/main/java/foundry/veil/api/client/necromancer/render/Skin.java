@@ -175,7 +175,7 @@ public class Skin implements NativeResource {
     }
 
     public static VertexArray createVertexArray() {
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         VertexArray vertexArray = VertexArray.create();
 
         int vbo = vertexArray.getOrCreateBuffer(VertexArray.VERTEX_BUFFER);

@@ -1,31 +1,22 @@
 package foundry.veil.api.client.render.shader.program;
 
-import foundry.veil.api.client.render.VeilRenderSystem;
+import foundry.veil.api.client.render.shader.uniform.VeilUniformSource;
 import it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.IntSet;
-import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
-import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
-import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import org.jetbrains.annotations.Nullable;
-import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 
-import java.nio.IntBuffer;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.function.IntSupplier;
 
-import static org.lwjgl.opengl.ARBProgramInterfaceQuery.*;
+import java.util.*;
+
 import static org.lwjgl.opengl.GL20C.*;
 import static org.lwjgl.opengl.GL31C.*;
 import static org.lwjgl.opengl.GL32C.*;
 import static org.lwjgl.opengl.GL42C.*;
 
 /**
- * Queries shader programs for all relevant uniform data.
+ * Immutable descriptor metadata derived from the compiled source, not from backend reflection.
  *
  * @author Ocelot
  * @since 1.0.0
@@ -214,365 +205,54 @@ public class ShaderUniformCache {
         NAMES = Int2ObjectMaps.unmodifiable(names);
     }
 
-    private final IntSupplier shader;
-    private final Object2ObjectMap<String, Uniform> samplers;
-    private final Object2ObjectMap<String, Uniform> uniforms;
-    private final Object2ObjectMap<String, UniformBlock> uniformBlocks;
-    private final Object2ObjectMap<String, StorageBlock> storageBlocks;
-    private final Object2ObjectMap<String, Uniform> samplersView;
-    private final Object2ObjectMap<String, Uniform> uniformsView;
-    private final Object2ObjectMap<String, UniformBlock> uniformBlocksView;
-    private final Object2ObjectMap<String, StorageBlock> storageBlocksView;
-    private boolean requested;
+    private final Map<String, Uniform> samplers;
+    private final Map<String, Uniform> uniforms;
+    private final Map<String, UniformBlock> blocks;
 
-    public ShaderUniformCache(IntSupplier shader) {
-        this.shader = shader;
-        this.samplers = new Object2ObjectOpenHashMap<>();
-        this.uniforms = new Object2ObjectOpenHashMap<>();
-        this.uniformBlocks = new Object2ObjectOpenHashMap<>();
-        this.storageBlocks = new Object2ObjectOpenHashMap<>();
-        this.samplersView = Object2ObjectMaps.unmodifiable(this.samplers);
-        this.uniformsView = Object2ObjectMaps.unmodifiable(this.uniforms);
-        this.uniformBlocksView = Object2ObjectMaps.unmodifiable(this.uniformBlocks);
-        this.storageBlocksView = Object2ObjectMaps.unmodifiable(this.storageBlocks);
-        this.requested = false;
+    public ShaderUniformCache(List<VeilUniformSource.UniformDef> definitions) {
+        this(definitions, List.of());
     }
 
-    /**
-     * Clears the cache, rebuilding it the next time {@link #getUniform(CharSequence)} is called.
-     */
-    public void clear() {
-        this.samplers.clear();
-        this.uniforms.clear();
-        this.uniformBlocks.clear();
-        this.storageBlocks.clear();
-        this.requested = false;
-    }
-
-    private void updateUniforms() {
-        this.requested = true;
-
-        int program = this.shader.getAsInt();
-        if (VeilRenderSystem.programInterfaceQuerySupported()) {
-            int uniformCount = glGetProgramInterfacei(program, GL_UNIFORM, GL_ACTIVE_RESOURCES);
-            int uniformBlockCount = glGetProgramInterfacei(program, GL_UNIFORM_BLOCK, GL_ACTIVE_RESOURCES);
-            int storageBlockCount = glGetProgramInterfacei(program, GL_SHADER_STORAGE_BLOCK, GL_ACTIVE_RESOURCES);
-
-            try (MemoryStack stack = MemoryStack.stackPush()) {
-                IntBuffer uniformProperties = stack.ints(GL_BLOCK_INDEX, GL_ARRAY_SIZE, GL_NAME_LENGTH, GL_LOCATION, GL_TYPE);
-                IntBuffer uniformBlockProperties = stack.ints(GL_NAME_LENGTH, GL_BUFFER_DATA_SIZE, GL_NUM_ACTIVE_VARIABLES);
-                IntBuffer uniformBlockFieldProperties = stack.ints(GL_NAME_LENGTH, GL_ARRAY_SIZE, GL_ARRAY_STRIDE, GL_OFFSET, GL_TYPE, GL_ATOMIC_COUNTER_BUFFER_INDEX);
-                IntBuffer uniformBufferFieldProperties = stack.ints(GL_NAME_LENGTH, GL_ARRAY_SIZE, GL_ARRAY_STRIDE, GL_OFFSET, GL_TYPE);
-                IntBuffer activeVariables = stack.ints(GL_ACTIVE_VARIABLES);
-                IntBuffer values = stack.mallocInt(6);
-
-                for (int i = 0; i < uniformCount; i++) {
-                    glGetProgramResourceiv(program, GL_UNIFORM, i, uniformProperties, null, values);
-
-                    // Don't handle uniform blocks
-                    int blockIndex = values.get(0);
-                    if (blockIndex != GL_INVALID_INDEX) {
-                        continue;
-                    }
-
-                    int length = values.get(1);
-                    int type = values.get(4);
-                    String resourceName = glGetProgramResourceName(program, GL_UNIFORM, i, values.get(2));
-                    String baseName = resourceName.contains("[") ? resourceName.substring(0, resourceName.indexOf('[')) : resourceName;
-
-                    for (int j = 0; j < length; j++) {
-                        String name = length > 1 ? baseName + '[' + j + ']' : baseName;
-                        int location = values.get(3) + j;
-                        Uniform uniform = new Uniform(name, location, 0, type, 1);
-                        this.uniforms.put(name, uniform);
-                        if (isSampler(type)) {
-                            this.samplers.put(name, uniform);
-                        }
-                    }
-
-                    if (length > 1) {
-                        Uniform uniform = new Uniform(baseName, values.get(3), 0, type, length);
-                        this.uniforms.put(baseName, uniform);
-                        if (isSampler(type)) {
-                            this.samplers.put(baseName, uniform);
-                        }
-                    }
-                }
-
-                for (int i = 0; i < uniformBlockCount; i++) {
-                    glGetProgramResourceiv(program, GL_UNIFORM_BLOCK, i, uniformBlockProperties, null, values);
-                    String blockName = glGetProgramResourceName(program, GL_UNIFORM_BLOCK, i, values.get(0));
-
-                    int size = values.get(1);
-                    int fieldCount = values.get(2);
-                    List<Uniform> fields = new ArrayList<>(fieldCount);
-
-                    IntBuffer fieldIndices = MemoryUtil.memAllocInt(fieldCount);
-                    glGetProgramResourceiv(program, GL_UNIFORM_BLOCK, i, activeVariables, null, fieldIndices);
-                    try {
-                        for (int j = 0; j < fieldCount; j++) {
-                            glGetProgramResourceiv(program, GL_UNIFORM, fieldIndices.get(j), uniformBlockFieldProperties, null, values);
-
-                            // It must be an atomic counter, so ignore it
-                            if (values.get(5) != -1) {
-                                continue;
-                            }
-
-                            String name = glGetProgramResourceName(program, GL_UNIFORM, fieldIndices.get(j), values.get(0));
-                            int arrayLength = values.get(1);
-                            int offset = values.get(3);
-                            int type = values.get(4);
-                            if (arrayLength > 0) {
-                                int stride = values.get(2);
-                                String nameBase = name.endsWith("]") ? name.substring(0, name.length() - 3) : name;
-                                for (int k = 0; k < arrayLength; k++) {
-                                    fields.add(new Uniform(nameBase + '[' + k + ']', -1, offset + stride * k, type, 1));
-                                }
-                            } else {
-                                fields.add(new Uniform(name, -1, offset, type, 1));
-                            }
-                        }
-                        this.uniformBlocks.put(blockName, new UniformBlock(blockName, i, size, fields.toArray(Uniform[]::new)));
-                    } finally {
-                        MemoryUtil.memFree(fieldIndices);
-                    }
-                }
-
-                for (int i = 0; i < storageBlockCount; i++) {
-                    glGetProgramResourceiv(program, GL_SHADER_STORAGE_BLOCK, i, uniformBlockProperties, null, values);
-                    String blockName = glGetProgramResourceName(program, GL_SHADER_STORAGE_BLOCK, i, values.get(0));
-
-                    int size = values.get(1);
-                    int fieldCount = values.get(2);
-                    List<Uniform> fields = new ArrayList<>(fieldCount);
-
-                    IntBuffer fieldIndices = MemoryUtil.memAllocInt(fieldCount);
-                    glGetProgramResourceiv(program, GL_SHADER_STORAGE_BLOCK, i, activeVariables, null, fieldIndices);
-                    try {
-                        for (int j = 0; j < fieldCount; j++) {
-                            glGetProgramResourceiv(program, GL_BUFFER_VARIABLE, fieldIndices.get(j), uniformBufferFieldProperties, null, values);
-
-                            String name = glGetProgramResourceName(program, GL_BUFFER_VARIABLE, fieldIndices.get(j), values.get(0));
-                            int arrayLength = values.get(1);
-                            int offset = values.get(3);
-                            int type = values.get(4);
-                            if (arrayLength > 1) {
-                                int stride = values.get(2);
-                                String nameBase = name.substring(0, name.length() - 3);
-                                for (int k = 0; k < arrayLength; k++) {
-                                    fields.add(new Uniform(nameBase + '[' + k + ']', -1, offset + stride * k, type, 1));
-                                }
-                            } else {
-                                fields.add(new Uniform(name, -1, offset, type, 1));
-                            }
-                        }
-                    } finally {
-                        MemoryUtil.memFree(fieldIndices);
-                    }
-
-                    Uniform last = fields.getLast();
-                    boolean array = last.name.endsWith("[0]");
-                    if (array) {
-                        fields.set(fields.size() - 1, new Uniform(last.name.substring(0, last.name.length() - 3), last.location, last.offset, last.type, 1));
-                    }
-                    this.storageBlocks.put(blockName, new StorageBlock(blockName, i, size, values.get(2), fields.toArray(Uniform[]::new)));
-                }
-
-                // TODO load atomic counters
-            }
-        } else {
-            int uniformCount = glGetProgrami(program, GL_ACTIVE_UNIFORMS);
-            int maxUniformLength = glGetProgrami(program, GL_ACTIVE_UNIFORM_MAX_LENGTH);
-            int uniformBlockCount = glGetProgrami(program, GL_ACTIVE_UNIFORM_BLOCKS);
-            int maxUniformBlockLength = glGetProgrami(program, GL_ACTIVE_UNIFORM_BLOCK_MAX_NAME_LENGTH);
-
-            try (MemoryStack stack = MemoryStack.stackPush()) {
-                IntBuffer size = stack.mallocInt(1);
-                IntBuffer type = stack.mallocInt(1);
-                for (int i = 0; i < uniformCount; i++) {
-                    String baseName = glGetActiveUniform(program, i, maxUniformLength, size, type);
-
-                    // Don't include struct fields
-                    if (baseName.contains(".")) {
-                        continue;
-                    }
-
-                    int length = size.get(0);
-                    if (baseName.contains("[")) {
-                        baseName = baseName.substring(0, baseName.indexOf('['));
-                    }
-                    for (int j = 0; j < length; j++) {
-                        String name = length > 1 ? baseName + '[' + j + ']' : baseName;
-                        Uniform uniform = new Uniform(name, glGetUniformLocation(program, name), 0, type.get(0), 1);
-                        this.uniforms.put(name, uniform);
-                        if (isSampler(type.get(0))) {
-                            this.samplers.put(name, uniform);
-                        }
-                    }
-
-                    if (length > 1) {
-                        Uniform uniform = new Uniform(baseName, glGetUniformLocation(program, baseName), 0, type.get(0), length);
-                        this.uniforms.put(baseName, uniform);
-                        if (isSampler(type.get(0))) {
-                            this.samplers.put(baseName, uniform);
-                        }
-                    }
-                }
-
-                for (int i = 0; i < uniformBlockCount; i++) {
-                    String blockName = glGetActiveUniformBlockName(program, i, maxUniformBlockLength);
-                    int bufferSize = glGetActiveUniformBlocki(program, i, GL_UNIFORM_BLOCK_DATA_SIZE);
-
-                    Uniform[] fields = new Uniform[glGetActiveUniformBlocki(program, i, GL_UNIFORM_BLOCK_ACTIVE_UNIFORMS)];
-                    IntBuffer fieldIndices = MemoryUtil.memAllocInt(fields.length);
-                    glGetActiveUniformBlockiv(program, i, GL_UNIFORM_BLOCK_ACTIVE_UNIFORM_INDICES, fieldIndices);
-
-                    try {
-                        for (int j = 0; j < fields.length; j++) {
-                            int index = fieldIndices.get(j);
-                            String name = glGetActiveUniform(program, index, maxUniformLength, size, type);
-                            int offset = glGetActiveUniformsi(program, index, GL_UNIFORM_OFFSET);
-                            fields[j] = new Uniform(name, glGetUniformLocation(program, name), offset, type.get(0), 1);
-                        }
-                        this.uniformBlocks.put(blockName, new UniformBlock(blockName, i, bufferSize, fields));
-                    } finally {
-                        MemoryUtil.memFree(fieldIndices);
-                    }
-                }
+    public ShaderUniformCache(List<VeilUniformSource.UniformDef> definitions, Collection<String> externalBlocks) {
+        Map<String, Uniform> uniforms = new LinkedHashMap<>();
+        Map<String, Uniform> samplers = new LinkedHashMap<>();
+        Map<String, UniformBlock> blocks = new LinkedHashMap<>();
+        List<Uniform> fields = new ArrayList<>();
+        int size = 0;
+        int alignment = 16;
+        for (var def : definitions) {
+            Uniform uniform = new Uniform(def.name(), -1, def.offset(), def.typeId(), def.arrayLength());
+            uniforms.put(def.name(), uniform);
+            if (def.sampler()) {
+                samplers.put(def.name(), uniform);
+            } else {
+                fields.add(uniform);
+                size = Math.max(size, def.offset() + def.size());
+                alignment = Math.max(alignment, def.alignment());
             }
         }
+        if (!fields.isEmpty()) {
+            size = Math.ceilDiv(size, alignment) * alignment;
+            blocks.put(VeilUniformSource.BLOCK_NAME, new UniformBlock(VeilUniformSource.BLOCK_NAME, 0, size, fields.toArray(Uniform[]::new)));
+        }
+        for (String name : externalBlocks) {
+            // External UBO member offsets are defined by the buffer's author, not exposed by RenderPearl.
+            blocks.putIfAbsent(name, new UniformBlock(name, blocks.size(), -1, new Uniform[0]));
+        }
+        this.uniforms = Collections.unmodifiableMap(uniforms);
+        this.samplers = Collections.unmodifiableMap(samplers);
+        this.blocks = Collections.unmodifiableMap(blocks);
     }
 
-    /**
-     * Retrieves a uniform by name.
-     *
-     * @param name The name of the uniform to get
-     * @return The uniform found or <code>null</code> if it doesn't exist
-     */
-    public @Nullable Uniform getUniform(CharSequence name) {
-        if (!this.requested) {
-            this.updateUniforms();
-        }
-        return this.uniforms.get(name);
-    }
-
-    /**
-     * Checks if a uniform exists by the specified name.
-     *
-     * @param name The name of the uniform to check for
-     * @return Whether that uniform exists
-     */
-    public boolean hasUniform(String name) {
-        if (!this.requested) {
-            this.updateUniforms();
-        }
-        return this.uniforms.containsKey(name);
-    }
-
-    /**
-     * Retrieves a uniform block by name.
-     *
-     * @param name The name of the uniform block to get
-     * @return The uniform block found or <code>null</code> if it doesn't exist
-     */
-    public @Nullable UniformBlock getUniformBlock(String name) {
-        if (!this.requested) {
-            this.updateUniforms();
-        }
-        return this.uniformBlocks.get(name);
-    }
-
-    /**
-     * Checks if a uniform block exists by the specified name.
-     *
-     * @param name The name of the uniform block to check for
-     * @return Whether that uniform block exists
-     */
-    public boolean hasUniformBlock(String name) {
-        if (!this.requested) {
-            this.updateUniforms();
-        }
-        return this.uniformBlocks.containsKey(name);
-    }
-
-    /**
-     * Retrieves a storage block by name.
-     *
-     * @param name The name of the storage block to get
-     * @return The storage block found or <code>null</code> if it doesn't exist
-     */
-    public @Nullable StorageBlock getStorageBlock(String name) {
-        if (!this.requested) {
-            this.updateUniforms();
-        }
-        return this.storageBlocks.get(name);
-    }
-
-    /**
-     * Checks if a storage block exists by the specified name.
-     *
-     * @param name The name of the storage block to check for
-     * @return Whether that storage block exists
-     */
-    public boolean hasStorageBlock(String name) {
-        if (!this.requested) {
-            this.updateUniforms();
-        }
-        return this.storageBlocks.containsKey(name);
-    }
-
-    /**
-     * Checks if a sampler uniform exists with the specified name.
-     *
-     * @param name The name of the sampler to check for
-     * @return Whether that uniform exists and is a sampler
-     */
-    public boolean hasSampler(String name) {
-        if (!this.requested) {
-            this.updateUniforms();
-        }
-        return this.samplers.containsKey(name);
-    }
-
-    /**
-     * @return A view of all sampler uniforms in the shader
-     */
-    public Map<String, Uniform> getSamplers() {
-        if (!this.requested) {
-            this.updateUniforms();
-        }
-        return this.samplersView;
-    }
-
-    /**
-     * @return A view of all uniforms in the shader
-     */
-    public Map<String, Uniform> getUniforms() {
-        if (!this.requested) {
-            this.updateUniforms();
-        }
-        return this.uniformsView;
-    }
-
-    /**
-     * @return A view of all uniform blocks in the shader
-     */
-    public Map<String, UniformBlock> getUniformBlocks() {
-        if (!this.requested) {
-            this.updateUniforms();
-        }
-        return this.uniformBlocksView;
-    }
-
-    /**
-     * @return A view of all storage blocks in the shader
-     */
-    public Map<String, StorageBlock> getStorageBlocks() {
-        if (!this.requested) {
-            this.updateUniforms();
-        }
-        return this.storageBlocksView;
-    }
+    public @Nullable Uniform getUniform(CharSequence name) { return this.uniforms.get(name.toString()); }
+    public boolean hasUniform(String name) { return this.uniforms.containsKey(name); }
+    public boolean hasSampler(String name) { return this.samplers.containsKey(name); }
+    public boolean hasUniformBlock(String name) { return this.blocks.containsKey(name); }
+    public @Nullable UniformBlock getUniformBlock(String name) { return this.blocks.get(name); }
+    public Map<String, Uniform> getSamplers() { return this.samplers; }
+    public Map<String, Uniform> getUniforms() { return this.uniforms; }
+    public Map<String, UniformBlock> getUniformBlocks() { return this.blocks; }
+    public Map<String, StorageBlock> getStorageBlocks() { return Map.of(); }
 
     /**
      * Checks if the specified GL shader type is a sampler.

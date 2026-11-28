@@ -1,67 +1,44 @@
 package foundry.veil.impl.client.render.shader.uniform;
 
-import foundry.veil.api.client.render.VeilRenderSystem;
-import foundry.veil.api.client.render.shader.program.ShaderUniformCache;
 import foundry.veil.api.client.render.shader.uniform.ShaderUniform;
+import foundry.veil.api.client.render.shader.uniform.VeilUniformBlock;
 import org.jetbrains.annotations.ApiStatus;
-import org.jetbrains.annotations.Nullable;
 import org.joml.*;
-import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.system.NativeResource;
 
 import java.lang.Math;
-import java.nio.*;
+import java.nio.ByteBuffer;
 import java.util.Objects;
-import java.util.function.IntSupplier;
 
-import static org.lwjgl.opengl.ARBBindlessTexture.glProgramUniformHandleui64vARB;
-import static org.lwjgl.opengl.ARBBindlessTexture.glUniformHandleui64vARB;
-import static org.lwjgl.opengl.ARBGPUShaderFP64.glGetUniformd;
-import static org.lwjgl.opengl.ARBGPUShaderFP64.glGetUniformdv;
-import static org.lwjgl.opengl.ARBGPUShaderInt64.glGetnUniformi64vARB;
-import static org.lwjgl.opengl.ARBGPUShaderInt64.glGetnUniformui64vARB;
-import static org.lwjgl.opengl.GL20C.*;
-import static org.lwjgl.opengl.GL30C.glGetUniformui;
-import static org.lwjgl.opengl.GL30C.glGetUniformuiv;
-
+/**
+ * <p>A single uniform value, stored on the CPU.</p>
+ *
+ * <p>Minecraft 26.3 removed per uniform setters, so the value of a uniform is kept in a packed buffer here and written
+ * into a {@link VeilUniformBlock} (which uses the std140 layout) when the program is bound.</p>
+ */
 @ApiStatus.Internal
 public class ShaderUniformImpl implements ShaderUniform, NativeResource {
 
-    private final IntSupplier program;
     private final String name;
-
-    private Type type;
-    private int length;
+    private final Type type;
+    private final int length;
+    private final int offset;
     private ByteBuffer value;
-    private int location;
 
-    public ShaderUniformImpl(IntSupplier program, String name) {
-        this.program = program;
+    /**
+     * @param name        The name of the uniform in the shader
+     * @param type        The type of the uniform
+     * @param arrayLength The number of elements in the uniform
+     * @param offset      The byte offset of this uniform inside the program's uniform block, or <code>-1</code> if it is
+     *                    not part of the block (ex: a sampler)
+     */
+    public ShaderUniformImpl(String name, Type type, int arrayLength, int offset) {
         this.name = name;
-        this.set(null);
-    }
-
-    private void upload() {
-        this.type.upload(this.program.getAsInt(), this.location, this.value);
-    }
-
-    private void uploadMatrix(boolean transpose) {
-        this.type.uploadAsMatrix(this.program.getAsInt(), this.location, transpose, this.value);
-    }
-
-    public void set(@Nullable ShaderUniformCache.Uniform uniform) {
-        if (uniform == null) {
-            this.free();
-            return;
-        }
-
-        this.type = Type.byId(uniform.type());
-        this.length = uniform.arrayLength();
-        if (this.value == null || this.value.capacity() != this.type.getBytes() * this.length) {
-            this.value = MemoryUtil.memRealloc(this.value, this.type.getBytes() * this.length);
-        }
-        this.location = uniform.location();
+        this.type = type;
+        this.length = arrayLength;
+        this.offset = offset;
+        this.value = MemoryUtil.memAlloc(Math.max(1, this.type.getBytes() * this.length));
         this.invalidateCache();
     }
 
@@ -72,9 +49,32 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
     }
 
+    /**
+     * Writes the values of this uniform into the specified uniform block.
+     *
+     * @param block The block to write to
+     */
+    public void writeTo(VeilUniformBlock block) {
+        if (this.offset < 0 || this.value == null) {
+            return;
+        }
+
+        ByteBuffer packed = this.value.duplicate();
+        packed.position(0);
+        packed.limit(Math.min(this.type.getBytes() * this.length, this.value.capacity()));
+        this.type.writeTo(block.writableData(), this.offset, packed);
+    }
+
+    /**
+     * @return The byte offset of this uniform inside the uniform block, or <code>-1</code> if it is not part of it
+     */
+    public int getOffset() {
+        return this.offset;
+    }
+
     @Override
     public boolean isValid() {
-        return this.location != -1;
+        return this.value != null;
     }
 
     @Override
@@ -82,9 +82,13 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         return this.name;
     }
 
+    /**
+     * @deprecated Uniforms no longer have a GL location. This returns the offset inside the uniform block instead
+     */
     @Override
+    @Deprecated
     public int getLocation() {
-        return this.location;
+        return this.offset;
     }
 
     @Override
@@ -99,13 +103,14 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
 
     @Override
     public float getFloat() {
+        if (this.value == null) {
+            return 0.0F;
+        }
         return switch (this.type) {
-            case FLOAT -> glGetUniformf(this.program.getAsInt(), this.location);
-            case SAMPLER, INT -> glGetUniformi(this.program.getAsInt(), this.location);
-            case UNSIGNED_INT -> glGetUniformui(this.program.getAsInt(), this.location);
-            case DOUBLE -> (float) glGetUniformd(this.program.getAsInt(), this.location);
-            case LONG -> glGetnUniformi64vARB(this.program.getAsInt(), this.location);
-            case UNSIGNED_LONG -> glGetnUniformui64vARB(this.program.getAsInt(), this.location);
+            case FLOAT -> this.value.getFloat(0);
+            case SAMPLER, INT, UNSIGNED_INT -> this.value.getInt(0);
+            case DOUBLE -> (float) this.value.getDouble(0);
+            case LONG, UNSIGNED_LONG -> this.value.getLong(0);
             default -> 0.0F;
         };
     }
@@ -113,52 +118,31 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
     @Override
     public void getFloats(float[] dst, int offset, int length) {
         Objects.checkFromIndexSize(offset, length, dst.length);
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            switch (this.type) {
-                case FLOAT -> {
-                    FloatBuffer buffer = stack.mallocFloat(Math.min(this.length, length));
-                    glGetUniformfv(this.program.getAsInt(), this.location, buffer);
-                    buffer.get(dst);
+        int count = Math.min(this.length, length);
+        switch (this.type) {
+            case FLOAT -> {
+                for (int i = 0; i < count; i++) {
+                    dst[offset + i] = this.value.getFloat(i * Float.BYTES);
                 }
-                case SAMPLER, INT -> {
-                    IntBuffer buffer = stack.mallocInt(Math.min(this.length, length));
-                    glGetUniformiv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < buffer.capacity(); i++) {
-                        dst[i + offset] = buffer.get(i);
-                    }
+            }
+            case SAMPLER, INT, UNSIGNED_INT -> {
+                for (int i = 0; i < count; i++) {
+                    dst[offset + i] = this.value.getInt(i * Integer.BYTES);
                 }
-                case UNSIGNED_INT -> {
-                    IntBuffer buffer = stack.mallocInt(Math.min(this.length, length));
-                    glGetUniformuiv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < buffer.capacity(); i++) {
-                        dst[i + offset] = buffer.get(i);
-                    }
+            }
+            case DOUBLE -> {
+                for (int i = 0; i < count; i++) {
+                    dst[offset + i] = (float) this.value.getDouble(i * Double.BYTES);
                 }
-                case DOUBLE -> {
-                    DoubleBuffer buffer = stack.mallocDouble(Math.min(this.length, length));
-                    glGetUniformdv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < buffer.capacity(); i++) {
-                        dst[i + offset] = (float) buffer.get(i);
-                    }
+            }
+            case LONG, UNSIGNED_LONG -> {
+                for (int i = 0; i < count; i++) {
+                    dst[offset + i] = this.value.getLong(i * Long.BYTES);
                 }
-                case LONG -> {
-                    LongBuffer buffer = stack.mallocLong(Math.min(this.length, length));
-                    glGetnUniformi64vARB(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < buffer.capacity(); i++) {
-                        dst[i + offset] = (int) buffer.get(i);
-                    }
-                }
-                case UNSIGNED_LONG -> {
-                    LongBuffer buffer = stack.mallocLong(Math.min(this.length, length));
-                    glGetnUniformui64vARB(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < buffer.capacity(); i++) {
-                        dst[i + offset] = (int) buffer.get(i);
-                    }
-                }
-                default -> {
-                    for (int i = 0; i < Math.min(this.length, length); i++) {
-                        dst[i + offset] = 0.0F;
-                    }
+            }
+            default -> {
+                for (int i = 0; i < count; i++) {
+                    dst[offset + i] = 0.0F;
                 }
             }
         }
@@ -166,13 +150,14 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
 
     @Override
     public int getInt() {
+        if (this.value == null) {
+            return 0;
+        }
         return switch (this.type) {
-            case FLOAT -> (int) glGetUniformf(this.program.getAsInt(), this.location);
-            case SAMPLER, INT -> glGetUniformi(this.program.getAsInt(), this.location);
-            case UNSIGNED_INT -> glGetUniformui(this.program.getAsInt(), this.location);
-            case DOUBLE -> (int) glGetUniformd(this.program.getAsInt(), this.location);
-            case LONG -> (int) glGetnUniformi64vARB(this.program.getAsInt(), this.location);
-            case UNSIGNED_LONG -> (int) glGetnUniformui64vARB(this.program.getAsInt(), this.location);
+            case FLOAT -> (int) this.value.getFloat(0);
+            case SAMPLER, INT, UNSIGNED_INT -> this.value.getInt(0);
+            case DOUBLE -> (int) this.value.getDouble(0);
+            case LONG, UNSIGNED_LONG -> (int) this.value.getLong(0);
             default -> 0;
         };
     }
@@ -180,50 +165,31 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
     @Override
     public void getInts(int[] dst, int offset, int length) {
         Objects.checkFromIndexSize(offset, length, dst.length);
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            switch (this.type) {
-                case FLOAT -> {
-                    FloatBuffer buffer = stack.mallocFloat(Math.min(this.length, length));
-                    glGetUniformfv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < buffer.capacity(); i++) {
-                        dst[i + offset] = (int) buffer.get(i);
-                    }
+        int count = Math.min(this.length, length);
+        switch (this.type) {
+            case FLOAT -> {
+                for (int i = 0; i < count; i++) {
+                    dst[offset + i] = (int) this.value.getFloat(i * Float.BYTES);
                 }
-                case SAMPLER, INT -> {
-                    IntBuffer buffer = stack.mallocInt(Math.min(this.length, length));
-                    glGetUniformiv(this.program.getAsInt(), this.location, buffer);
-                    buffer.get(dst);
+            }
+            case SAMPLER, INT, UNSIGNED_INT -> {
+                for (int i = 0; i < count; i++) {
+                    dst[offset + i] = this.value.getInt(i * Integer.BYTES);
                 }
-                case UNSIGNED_INT -> {
-                    IntBuffer buffer = stack.mallocInt(Math.min(this.length, length));
-                    glGetUniformuiv(this.program.getAsInt(), this.location, buffer);
-                    buffer.get(dst);
+            }
+            case DOUBLE -> {
+                for (int i = 0; i < count; i++) {
+                    dst[offset + i] = (int) this.value.getDouble(i * Double.BYTES);
                 }
-                case DOUBLE -> {
-                    DoubleBuffer buffer = stack.mallocDouble(Math.min(this.length, length));
-                    glGetUniformdv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < buffer.capacity(); i++) {
-                        dst[i + offset] = (int) buffer.get(i);
-                    }
+            }
+            case LONG, UNSIGNED_LONG -> {
+                for (int i = 0; i < count; i++) {
+                    dst[offset + i] = (int) this.value.getLong(i * Long.BYTES);
                 }
-                case LONG -> {
-                    LongBuffer buffer = stack.mallocLong(Math.min(this.length, length));
-                    glGetnUniformi64vARB(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < buffer.capacity(); i++) {
-                        dst[i + offset] = (int) buffer.get(i);
-                    }
-                }
-                case UNSIGNED_LONG -> {
-                    LongBuffer buffer = stack.mallocLong(Math.min(this.length, length));
-                    glGetnUniformui64vARB(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < buffer.capacity(); i++) {
-                        dst[i + offset] = (int) buffer.get(i);
-                    }
-                }
-                default -> {
-                    for (int i = 0; i < Math.min(this.length, length); i++) {
-                        dst[i + offset] = 0;
-                    }
+            }
+            default -> {
+                for (int i = 0; i < count; i++) {
+                    dst[offset + i] = 0;
                 }
             }
         }
@@ -231,66 +197,46 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
 
     @Override
     public double getDouble() {
+        if (this.value == null) {
+            return 0.0;
+        }
         return switch (this.type) {
-            case FLOAT -> glGetUniformf(this.program.getAsInt(), this.location);
-            case SAMPLER, INT -> glGetUniformi(this.program.getAsInt(), this.location);
-            case UNSIGNED_INT -> glGetUniformui(this.program.getAsInt(), this.location);
-            case DOUBLE -> glGetUniformd(this.program.getAsInt(), this.location);
-            case LONG -> glGetnUniformi64vARB(this.program.getAsInt(), this.location);
-            case UNSIGNED_LONG -> glGetnUniformui64vARB(this.program.getAsInt(), this.location);
-            default -> 0.0F;
+            case FLOAT -> this.value.getFloat(0);
+            case SAMPLER, INT, UNSIGNED_INT -> this.value.getInt(0);
+            case DOUBLE -> this.value.getDouble(0);
+            case LONG, UNSIGNED_LONG -> this.value.getLong(0);
+            default -> 0.0;
         };
     }
 
     @Override
     public void getDoubles(double[] dst, int offset, int length) {
         Objects.checkFromIndexSize(offset, length, dst.length);
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            switch (this.type) {
-                case FLOAT -> {
-                    FloatBuffer buffer = stack.mallocFloat(Math.min(this.length, length));
-                    glGetUniformfv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < buffer.capacity(); i++) {
-                        dst[i + offset] = buffer.get(i);
-                    }
+        int count = Math.min(this.length, length);
+        switch (this.type) {
+            case FLOAT -> {
+                for (int i = 0; i < count; i++) {
+                    dst[offset + i] = this.value.getFloat(i * Float.BYTES);
                 }
-                case SAMPLER, INT -> {
-                    IntBuffer buffer = stack.mallocInt(Math.min(this.length, length));
-                    glGetUniformiv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < buffer.capacity(); i++) {
-                        dst[i + offset] = buffer.get(i);
-                    }
+            }
+            case SAMPLER, INT, UNSIGNED_INT -> {
+                for (int i = 0; i < count; i++) {
+                    dst[offset + i] = this.value.getInt(i * Integer.BYTES);
                 }
-                case UNSIGNED_INT -> {
-                    IntBuffer buffer = stack.mallocInt(Math.min(this.length, length));
-                    glGetUniformuiv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < buffer.capacity(); i++) {
-                        dst[i + offset] = buffer.get(i);
-                    }
+            }
+            case DOUBLE -> {
+                for (int i = 0; i < count; i++) {
+                    dst[offset + i] = this.value.getDouble(i * Double.BYTES);
                 }
-                case DOUBLE -> {
-                    DoubleBuffer buffer = stack.mallocDouble(Math.min(this.length, length));
-                    glGetUniformdv(this.program.getAsInt(), this.location, buffer);
-                    buffer.get(dst);
+            }
+            case LONG, UNSIGNED_LONG -> {
+                for (int i = 0; i < count; i++) {
+                    dst[offset + i] = this.value.getLong(i * Long.BYTES);
                 }
-                case LONG -> {
-                    LongBuffer buffer = stack.mallocLong(Math.min(this.length, length));
-                    glGetnUniformi64vARB(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < buffer.capacity(); i++) {
-                        dst[i + offset] = buffer.get(i);
-                    }
-                }
-                case UNSIGNED_LONG -> {
-                    LongBuffer buffer = stack.mallocLong(Math.min(this.length, length));
-                    glGetnUniformui64vARB(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < buffer.capacity(); i++) {
-                        dst[i + offset] = buffer.get(i);
-                    }
-                }
-                default -> {
-                    for (int i = 0; i < Math.min(this.length, length); i++) {
-                        dst[i + offset] = 0;
-                    }
+            }
+            default -> {
+                for (int i = 0; i < count; i++) {
+                    dst[offset + i] = 0;
                 }
             }
         }
@@ -298,13 +244,14 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
 
     @Override
     public long getLong() {
+        if (this.value == null) {
+            return 0L;
+        }
         return switch (this.type) {
-            case FLOAT -> (long) glGetUniformf(this.program.getAsInt(), this.location);
-            case SAMPLER, INT -> glGetUniformi(this.program.getAsInt(), this.location);
-            case UNSIGNED_INT -> glGetUniformui(this.program.getAsInt(), this.location);
-            case DOUBLE -> (long) glGetUniformd(this.program.getAsInt(), this.location);
-            case LONG -> glGetnUniformi64vARB(this.program.getAsInt(), this.location);
-            case UNSIGNED_LONG -> glGetnUniformui64vARB(this.program.getAsInt(), this.location);
+            case FLOAT -> (long) this.value.getFloat(0);
+            case SAMPLER, INT, UNSIGNED_INT -> this.value.getInt(0);
+            case DOUBLE -> (long) this.value.getDouble(0);
+            case LONG, UNSIGNED_LONG -> this.value.getLong(0);
             default -> 0L;
         };
     }
@@ -312,50 +259,31 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
     @Override
     public void getLongs(long[] dst, int offset, int length) {
         Objects.checkFromIndexSize(offset, length, dst.length);
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            switch (this.type) {
-                case FLOAT -> {
-                    FloatBuffer buffer = stack.mallocFloat(Math.min(this.length, length));
-                    glGetUniformfv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < buffer.capacity(); i++) {
-                        dst[i + offset] = (long) buffer.get(i);
-                    }
+        int count = Math.min(this.length, length);
+        switch (this.type) {
+            case FLOAT -> {
+                for (int i = 0; i < count; i++) {
+                    dst[offset + i] = (long) this.value.getFloat(i * Float.BYTES);
                 }
-                case SAMPLER, INT -> {
-                    IntBuffer buffer = stack.mallocInt(Math.min(this.length, length));
-                    glGetUniformiv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < buffer.capacity(); i++) {
-                        dst[i + offset] = buffer.get(i);
-                    }
+            }
+            case SAMPLER, INT, UNSIGNED_INT -> {
+                for (int i = 0; i < count; i++) {
+                    dst[offset + i] = this.value.getInt(i * Integer.BYTES);
                 }
-                case UNSIGNED_INT -> {
-                    IntBuffer buffer = stack.mallocInt(Math.min(this.length, length));
-                    glGetUniformuiv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < buffer.capacity(); i++) {
-                        dst[i + offset] = buffer.get(i);
-                    }
+            }
+            case DOUBLE -> {
+                for (int i = 0; i < count; i++) {
+                    dst[offset + i] = (long) this.value.getDouble(i * Double.BYTES);
                 }
-                case DOUBLE -> {
-                    DoubleBuffer buffer = stack.mallocDouble(Math.min(this.length, length));
-                    glGetUniformdv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < buffer.capacity(); i++) {
-                        dst[i + offset] = (long) buffer.get(i);
-                    }
+            }
+            case LONG, UNSIGNED_LONG -> {
+                for (int i = 0; i < count; i++) {
+                    dst[offset + i] = this.value.getLong(i * Long.BYTES);
                 }
-                case LONG -> {
-                    LongBuffer buffer = stack.mallocLong(Math.min(this.length, length));
-                    glGetnUniformi64vARB(this.program.getAsInt(), this.location, buffer);
-                    buffer.get(dst);
-                }
-                case UNSIGNED_LONG -> {
-                    LongBuffer buffer = stack.mallocLong(Math.min(this.length, length));
-                    glGetnUniformui64vARB(this.program.getAsInt(), this.location, buffer);
-                    buffer.get(dst);
-                }
-                default -> {
-                    for (int i = 0; i < Math.min(this.length, length); i++) {
-                        dst[i + offset] = 0;
-                    }
+            }
+            default -> {
+                for (int i = 0; i < count; i++) {
+                    dst[offset + i] = 0;
                 }
             }
         }
@@ -363,40 +291,26 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
 
     @Override
     public void getVector(CharSequence name, Vector2f... values) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            switch (this.type) {
-                case FLOAT_VEC2 -> {
-                    FloatBuffer buffer = stack.mallocFloat(2 * Math.min(this.length, values.length));
-                    glGetUniformfv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set(i * 2, buffer);
-                    }
+        int count = Math.min(this.length, values.length);
+        switch (this.type) {
+            case FLOAT_VEC2 -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set(this.value.getFloat(i * 8), this.value.getFloat(i * 8 + 4));
                 }
-                case INT_VEC2 -> {
-                    IntBuffer buffer = stack.mallocInt(2 * Math.min(this.length, values.length));
-                    glGetUniformiv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set(buffer.get(i * 2), buffer.get(i * 2 + 1));
-                    }
+            }
+            case INT_VEC2, UNSIGNED_INT_VEC2 -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set(this.value.getInt(i * 8), this.value.getInt(i * 8 + 4));
                 }
-                case UNSIGNED_INT_VEC2 -> {
-                    IntBuffer buffer = stack.mallocInt(2 * Math.min(this.length, values.length));
-                    glGetUniformuiv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set(buffer.get(i * 2), buffer.get(i * 2 + 1));
-                    }
+            }
+            case DOUBLE_VEC2 -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set((float) this.value.getDouble(i * 16), (float) this.value.getDouble(i * 16 + 8));
                 }
-                case DOUBLE_VEC2 -> {
-                    DoubleBuffer buffer = stack.mallocDouble(2 * Math.min(this.length, values.length));
-                    glGetUniformdv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set(buffer.get(i * 2), buffer.get(i * 2 + 1));
-                    }
-                }
-                default -> {
-                    for (int i = 0; i < Math.min(this.length, values.length); i++) {
-                        values[i].set(0.0F);
-                    }
+            }
+            default -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set(0.0F);
                 }
             }
         }
@@ -404,40 +318,26 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
 
     @Override
     public void getVector(CharSequence name, Vector3f... values) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            switch (this.type) {
-                case FLOAT_VEC3 -> {
-                    FloatBuffer buffer = stack.mallocFloat(3 * Math.min(this.length, values.length));
-                    glGetUniformfv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set(i * 3, buffer);
-                    }
+        int count = Math.min(this.length, values.length);
+        switch (this.type) {
+            case FLOAT_VEC3 -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set(this.value.getFloat(i * 12), this.value.getFloat(i * 12 + 4), this.value.getFloat(i * 12 + 8));
                 }
-                case INT_VEC3 -> {
-                    IntBuffer buffer = stack.mallocInt(3 * Math.min(this.length, values.length));
-                    glGetUniformiv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set(buffer.get(i * 3), buffer.get(i * 3 + 1), buffer.get(i * 3 + 2));
-                    }
+            }
+            case INT_VEC3, UNSIGNED_INT_VEC3 -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set(this.value.getInt(i * 12), this.value.getInt(i * 12 + 4), this.value.getInt(i * 12 + 8));
                 }
-                case UNSIGNED_INT_VEC3 -> {
-                    IntBuffer buffer = stack.mallocInt(3 * Math.min(this.length, values.length));
-                    glGetUniformuiv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set(buffer.get(i * 3), buffer.get(i * 3 + 1), buffer.get(i * 3 + 2));
-                    }
+            }
+            case DOUBLE_VEC3 -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set((float) this.value.getDouble(i * 24), (float) this.value.getDouble(i * 24 + 8), (float) this.value.getDouble(i * 24 + 16));
                 }
-                case DOUBLE_VEC3 -> {
-                    DoubleBuffer buffer = stack.mallocDouble(3 * Math.min(this.length, values.length));
-                    glGetUniformdv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set(buffer.get(i * 3), buffer.get(i * 3 + 1), buffer.get(i * 3 + 2));
-                    }
-                }
-                default -> {
-                    for (int i = 0; i < Math.min(this.length, values.length); i++) {
-                        values[i].set(0.0F);
-                    }
+            }
+            default -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set(0.0F);
                 }
             }
         }
@@ -445,40 +345,26 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
 
     @Override
     public void getVector(CharSequence name, Vector4f... values) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            switch (this.type) {
-                case FLOAT_VEC4 -> {
-                    FloatBuffer buffer = stack.mallocFloat(4 * Math.min(this.length, values.length));
-                    glGetUniformfv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set(i * 4, buffer);
-                    }
+        int count = Math.min(this.length, values.length);
+        switch (this.type) {
+            case FLOAT_VEC4 -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set(this.value.getFloat(i * 16), this.value.getFloat(i * 16 + 4), this.value.getFloat(i * 16 + 8), this.value.getFloat(i * 16 + 12));
                 }
-                case INT_VEC4 -> {
-                    IntBuffer buffer = stack.mallocInt(4 * Math.min(this.length, values.length));
-                    glGetUniformiv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set(buffer.get(i * 4), buffer.get(i * 4 + 1), buffer.get(i * 4 + 2), buffer.get(i * 4 + 3));
-                    }
+            }
+            case INT_VEC4, UNSIGNED_INT_VEC4 -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set(this.value.getInt(i * 16), this.value.getInt(i * 16 + 4), this.value.getInt(i * 16 + 8), this.value.getInt(i * 16 + 12));
                 }
-                case UNSIGNED_INT_VEC4 -> {
-                    IntBuffer buffer = stack.mallocInt(4 * Math.min(this.length, values.length));
-                    glGetUniformuiv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set(buffer.get(i * 4), buffer.get(i * 4 + 1), buffer.get(i * 4 + 2), buffer.get(i * 4 + 3));
-                    }
+            }
+            case DOUBLE_VEC4 -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set((float) this.value.getDouble(i * 32), (float) this.value.getDouble(i * 32 + 8), (float) this.value.getDouble(i * 32 + 16), (float) this.value.getDouble(i * 32 + 24));
                 }
-                case DOUBLE_VEC4 -> {
-                    DoubleBuffer buffer = stack.mallocDouble(4 * Math.min(this.length, values.length));
-                    glGetUniformdv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set(buffer.get(i * 4), buffer.get(i * 4 + 1), buffer.get(i * 4 + 2), buffer.get(i * 4 + 3));
-                    }
-                }
-                default -> {
-                    for (int i = 0; i < Math.min(this.length, values.length); i++) {
-                        values[i].set(0.0F);
-                    }
+            }
+            default -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set(0.0F);
                 }
             }
         }
@@ -486,40 +372,26 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
 
     @Override
     public void getVectori(CharSequence name, Vector2i... values) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            switch (this.type) {
-                case FLOAT_VEC2 -> {
-                    FloatBuffer buffer = stack.mallocFloat(2 * Math.min(this.length, values.length));
-                    glGetUniformfv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set((int) buffer.get(i * 2), (int) buffer.get(i * 2 + 1));
-                    }
+        int count = Math.min(this.length, values.length);
+        switch (this.type) {
+            case FLOAT_VEC2 -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set((int) this.value.getFloat(i * 8), (int) this.value.getFloat(i * 8 + 4));
                 }
-                case INT_VEC2 -> {
-                    IntBuffer buffer = stack.mallocInt(2 * Math.min(this.length, values.length));
-                    glGetUniformiv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set(i * 2, buffer);
-                    }
+            }
+            case INT_VEC2, UNSIGNED_INT_VEC2 -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set(this.value.getInt(i * 8), this.value.getInt(i * 8 + 4));
                 }
-                case UNSIGNED_INT_VEC2 -> {
-                    IntBuffer buffer = stack.mallocInt(2 * Math.min(this.length, values.length));
-                    glGetUniformuiv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set(i * 2, buffer);
-                    }
+            }
+            case DOUBLE_VEC2 -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set((int) this.value.getDouble(i * 16), (int) this.value.getDouble(i * 16 + 8));
                 }
-                case DOUBLE_VEC2 -> {
-                    DoubleBuffer buffer = stack.mallocDouble(2 * Math.min(this.length, values.length));
-                    glGetUniformdv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set((int) buffer.get(i * 2), (int) buffer.get(i * 2 + 1));
-                    }
-                }
-                default -> {
-                    for (int i = 0; i < Math.min(this.length, values.length); i++) {
-                        values[i].set(0);
-                    }
+            }
+            default -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set(0);
                 }
             }
         }
@@ -527,40 +399,26 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
 
     @Override
     public void getVectori(CharSequence name, Vector3i... values) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            switch (this.type) {
-                case FLOAT_VEC3 -> {
-                    FloatBuffer buffer = stack.mallocFloat(3 * Math.min(this.length, values.length));
-                    glGetUniformfv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set((int) buffer.get(i * 3), (int) buffer.get(i * 3 + 1), (int) buffer.get(i * 3 + 2));
-                    }
+        int count = Math.min(this.length, values.length);
+        switch (this.type) {
+            case FLOAT_VEC3 -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set((int) this.value.getFloat(i * 12), (int) this.value.getFloat(i * 12 + 4), (int) this.value.getFloat(i * 12 + 8));
                 }
-                case INT_VEC3 -> {
-                    IntBuffer buffer = stack.mallocInt(3 * Math.min(this.length, values.length));
-                    glGetUniformiv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set(i * 3, buffer);
-                    }
+            }
+            case INT_VEC3, UNSIGNED_INT_VEC3 -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set(this.value.getInt(i * 12), this.value.getInt(i * 12 + 4), this.value.getInt(i * 12 + 8));
                 }
-                case UNSIGNED_INT_VEC3 -> {
-                    IntBuffer buffer = stack.mallocInt(3 * Math.min(this.length, values.length));
-                    glGetUniformuiv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set(i * 3, buffer);
-                    }
+            }
+            case DOUBLE_VEC3 -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set((int) this.value.getDouble(i * 24), (int) this.value.getDouble(i * 24 + 8), (int) this.value.getDouble(i * 24 + 16));
                 }
-                case DOUBLE_VEC3 -> {
-                    DoubleBuffer buffer = stack.mallocDouble(3 * Math.min(this.length, values.length));
-                    glGetUniformdv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set((int) buffer.get(i * 3), (int) buffer.get(i * 3 + 1), (int) buffer.get(i * 3 + 2));
-                    }
-                }
-                default -> {
-                    for (int i = 0; i < Math.min(this.length, values.length); i++) {
-                        values[i].set(0);
-                    }
+            }
+            default -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set(0);
                 }
             }
         }
@@ -568,40 +426,26 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
 
     @Override
     public void getVectori(CharSequence name, Vector4i... values) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            switch (this.type) {
-                case FLOAT_VEC4 -> {
-                    FloatBuffer buffer = stack.mallocFloat(3 * Math.min(this.length, values.length));
-                    glGetUniformfv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set((int) buffer.get(i * 4), (int) buffer.get(i * 4 + 1), (int) buffer.get(i * 4 + 2), (int) buffer.get(i * 4 + 3));
-                    }
+        int count = Math.min(this.length, values.length);
+        switch (this.type) {
+            case FLOAT_VEC4 -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set((int) this.value.getFloat(i * 16), (int) this.value.getFloat(i * 16 + 4), (int) this.value.getFloat(i * 16 + 8), (int) this.value.getFloat(i * 16 + 12));
                 }
-                case INT_VEC4 -> {
-                    IntBuffer buffer = stack.mallocInt(3 * Math.min(this.length, values.length));
-                    glGetUniformiv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set(i * 4, buffer);
-                    }
+            }
+            case INT_VEC4, UNSIGNED_INT_VEC4 -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set(this.value.getInt(i * 16), this.value.getInt(i * 16 + 4), this.value.getInt(i * 16 + 8), this.value.getInt(i * 16 + 12));
                 }
-                case UNSIGNED_INT_VEC4 -> {
-                    IntBuffer buffer = stack.mallocInt(3 * Math.min(this.length, values.length));
-                    glGetUniformuiv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set(i * 4, buffer);
-                    }
+            }
+            case DOUBLE_VEC4 -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set((int) this.value.getDouble(i * 32), (int) this.value.getDouble(i * 32 + 8), (int) this.value.getDouble(i * 32 + 16), (int) this.value.getDouble(i * 32 + 24));
                 }
-                case DOUBLE_VEC4 -> {
-                    DoubleBuffer buffer = stack.mallocDouble(4 * Math.min(this.length, values.length));
-                    glGetUniformdv(this.program.getAsInt(), this.location, buffer);
-                    for (int i = 0; i < values.length; i++) {
-                        values[i].set((int) buffer.get(i * 4), (int) buffer.get(i * 4 + 1), (int) buffer.get(i * 4 + 2), (int) buffer.get(i * 4 + 3));
-                    }
-                }
-                default -> {
-                    for (int i = 0; i < Math.min(this.length, values.length); i++) {
-                        values[i].set(0);
-                    }
+            }
+            default -> {
+                for (int i = 0; i < count; i++) {
+                    values[i].set(0);
                 }
             }
         }
@@ -609,54 +453,41 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
 
     @Override
     public void getMatrix(CharSequence name, Matrix2f value) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            FloatBuffer buffer = stack.mallocFloat(2 * 2);
-            glGetUniformfv(this.program.getAsInt(), this.location, buffer);
-            value.set(0, buffer);
+        if (this.value.capacity() >= 2 * 2 * Float.BYTES) {
+            value.set(0, this.value.asFloatBuffer());
         }
     }
 
     @Override
     public void getMatrix(CharSequence name, Matrix3f value) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            FloatBuffer buffer = stack.mallocFloat(3 * 3);
-            glGetUniformfv(this.program.getAsInt(), this.location, buffer);
-            value.set(0, buffer);
+        if (this.value.capacity() >= 3 * 3 * Float.BYTES) {
+            value.set(0, this.value.asFloatBuffer());
         }
     }
 
     @Override
     public void getMatrix(CharSequence name, Matrix4f value) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            FloatBuffer buffer = stack.mallocFloat(4 * 4);
-            glGetUniformfv(this.program.getAsInt(), this.location, buffer);
-            value.set(0, buffer);
+        if (this.value.capacity() >= 4 * 4 * Float.BYTES) {
+            value.set(0, this.value.asFloatBuffer());
         }
     }
 
     @Override
     public void getMatrix(CharSequence name, Matrix3x2f value) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            FloatBuffer buffer = stack.mallocFloat(3 * 2);
-            glGetUniformfv(this.program.getAsInt(), this.location, buffer);
-            value.set(0, buffer);
+        if (this.value.capacity() >= 3 * 2 * Float.BYTES) {
+            value.set(0, this.value.asFloatBuffer());
         }
     }
 
     @Override
     public void getMatrix(CharSequence name, Matrix4x3f value) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            FloatBuffer buffer = stack.mallocFloat(4 * 3);
-            glGetUniformfv(this.program.getAsInt(), this.location, buffer);
-            value.set(0, buffer);
+        if (this.value.capacity() >= 4 * 3 * Float.BYTES) {
+            value.set(0, this.value.asFloatBuffer());
         }
     }
 
     @Override
     public void free() {
-        this.type = null;
-        this.length = 0;
-        this.location = -1;
         if (this.value != null) {
             MemoryUtil.memFree(this.value);
             this.value = null;
@@ -671,7 +502,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         this.value.putFloat(0, value);
-        this.upload();
     }
 
     @Override
@@ -684,7 +514,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
 
         this.value.putFloat(0, x);
         this.value.putFloat(4, y);
-        this.upload();
     }
 
     @Override
@@ -699,7 +528,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         this.value.putFloat(0, x);
         this.value.putFloat(4, y);
         this.value.putFloat(8, z);
-        this.upload();
     }
 
     @Override
@@ -716,7 +544,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         this.value.putFloat(4, y);
         this.value.putFloat(8, z);
         this.value.putFloat(12, w);
-        this.upload();
     }
 
     @Override
@@ -731,7 +558,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         this.value.putInt(0, value);
-        this.upload();
     }
 
     @Override
@@ -744,7 +570,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
 
         this.value.putInt(0, x);
         this.value.putInt(4, y);
-        this.upload();
     }
 
     @Override
@@ -759,7 +584,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         this.value.putInt(0, x);
         this.value.putInt(4, y);
         this.value.putInt(8, z);
-        this.upload();
     }
 
     @Override
@@ -776,7 +600,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         this.value.putInt(4, y);
         this.value.putInt(8, z);
         this.value.putInt(12, w);
-        this.upload();
     }
 
     @Override
@@ -787,7 +610,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         this.value.putDouble(0, value);
-        this.upload();
     }
 
     @Override
@@ -800,7 +622,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
 
         this.value.putDouble(0, x);
         this.value.putDouble(8, y);
-        this.upload();
     }
 
     @Override
@@ -815,7 +636,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         this.value.putDouble(0, x);
         this.value.putDouble(8, y);
         this.value.putDouble(16, z);
-        this.upload();
     }
 
     @Override
@@ -832,7 +652,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         this.value.putDouble(8, y);
         this.value.putDouble(16, z);
         this.value.putDouble(24, w);
-        this.upload();
     }
 
     @Override
@@ -843,7 +662,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         this.value.putLong(0, value);
-        this.upload();
     }
 
     @Override
@@ -856,7 +674,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
 
         this.value.putLong(0, x);
         this.value.putLong(8, y);
-        this.upload();
     }
 
     @Override
@@ -871,7 +688,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         this.value.putLong(0, x);
         this.value.putLong(8, y);
         this.value.putLong(16, z);
-        this.upload();
     }
 
     @Override
@@ -888,7 +704,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         this.value.putLong(8, y);
         this.value.putLong(16, z);
         this.value.putLong(24, w);
-        this.upload();
     }
 
     @Override
@@ -901,7 +716,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         for (int i = 0; i < length; i++) {
             if (this.value.getInt(i * 4) != Float.floatToIntBits(values[i])) {
                 this.value.asFloatBuffer().put(0, values, 0, length);
-                this.upload();
                 break;
             }
         }
@@ -914,16 +728,8 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         int length = Math.min(this.length, values.length);
-        boolean changed = false;
         for (int i = 0; i < length; i++) {
-            Vector2fc vector = values[i];
-            if (vector.equals(this.value.getFloat(i * 8), this.value.getFloat(i * 8 + 4))) {
-                changed = true;
-            }
-            vector.get(i * 8, this.value);
-        }
-        if (changed) {
-            this.upload();
+            values[i].get(i * 8, this.value);
         }
     }
 
@@ -934,16 +740,8 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         int length = Math.min(this.length, values.length);
-        boolean changed = false;
         for (int i = 0; i < length; i++) {
-            Vector3fc vector = values[i];
-            if (vector.equals(this.value.getFloat(i * 12), this.value.getFloat(i * 12 + 4), this.value.getFloat(i * 12 + 8))) {
-                changed = true;
-            }
-            vector.get(i * 12, this.value);
-        }
-        if (changed) {
-            this.upload();
+            values[i].get(i * 12, this.value);
         }
     }
 
@@ -954,16 +752,8 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         int length = Math.min(this.length, values.length);
-        boolean changed = false;
         for (int i = 0; i < length; i++) {
-            Vector4fc vector = values[i];
-            if (vector.equals(this.value.getFloat(i * 16), this.value.getFloat(i * 16 + 4), this.value.getFloat(i * 16 + 8), this.value.getFloat(i * 16 + 12))) {
-                changed = true;
-            }
-            vector.get(i * 16, this.value);
-        }
-        if (changed) {
-            this.upload();
+            values[i].get(i * 16, this.value);
         }
     }
 
@@ -982,7 +772,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
                     this.value.limit(Integer.BYTES * this.length);
                 }
                 this.value.asIntBuffer().put(0, values, 0, length);
-                this.upload();
                 break;
             }
         }
@@ -995,16 +784,8 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         int length = Math.min(this.length, values.length);
-        boolean changed = false;
         for (int i = 0; i < length; i++) {
-            Vector2ic vector = values[i];
-            if (vector.equals(this.value.getInt(i * 8), this.value.getInt(i * 8 + 4))) {
-                changed = true;
-            }
-            vector.get(i * 8, this.value);
-        }
-        if (changed) {
-            this.upload();
+            values[i].get(i * 8, this.value);
         }
     }
 
@@ -1015,16 +796,8 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         int length = Math.min(this.length, values.length);
-        boolean changed = false;
         for (int i = 0; i < length; i++) {
-            Vector3ic vector = values[i];
-            if (vector.equals(this.value.getInt(i * 12), this.value.getInt(i * 12 + 4), this.value.getInt(i * 12 + 8))) {
-                changed = true;
-            }
-            vector.get(i * 12, this.value);
-        }
-        if (changed) {
-            this.upload();
+            values[i].get(i * 12, this.value);
         }
     }
 
@@ -1035,16 +808,8 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         int length = Math.min(this.length, values.length);
-        boolean changed = false;
         for (int i = 0; i < length; i++) {
-            Vector4ic vector = values[i];
-            if (vector.equals(this.value.getInt(i * 16), this.value.getInt(i * 16 + 4), this.value.getInt(i * 16 + 8), this.value.getInt(i * 16 + 12))) {
-                changed = true;
-            }
-            vector.get(i * 16, this.value);
-        }
-        if (changed) {
-            this.upload();
+            values[i].get(i * 16, this.value);
         }
     }
 
@@ -1058,7 +823,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         for (int i = 0; i < length; i++) {
             if (this.value.getLong(i * 8) != Double.doubleToLongBits(values[i])) {
                 this.value.asDoubleBuffer().put(0, values, 0, length);
-                this.upload();
                 break;
             }
         }
@@ -1071,16 +835,8 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         int length = Math.min(this.length, values.length);
-        boolean changed = false;
         for (int i = 0; i < length; i++) {
-            Vector2dc vector = values[i];
-            if (vector.equals(this.value.getDouble(i * 16), this.value.getDouble(i * 16 + 8))) {
-                changed = true;
-            }
-            vector.get(i * 16, this.value);
-        }
-        if (changed) {
-            this.upload();
+            values[i].get(i * 16, this.value);
         }
     }
 
@@ -1091,16 +847,8 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         int length = Math.min(this.length, values.length);
-        boolean changed = false;
         for (int i = 0; i < length; i++) {
-            Vector3dc vector = values[i];
-            if (vector.equals(this.value.getDouble(i * 24), this.value.getDouble(i * 24 + 8), this.value.getDouble(i * 24 + 16))) {
-                changed = true;
-            }
-            vector.get(i * 24, this.value);
-        }
-        if (changed) {
-            this.upload();
+            values[i].get(i * 24, this.value);
         }
     }
 
@@ -1111,16 +859,8 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         int length = Math.min(this.length, values.length);
-        boolean changed = false;
         for (int i = 0; i < length; i++) {
-            Vector4dc vector = values[i];
-            if (vector.equals(this.value.getDouble(i * 32), this.value.getDouble(i * 32 + 8), this.value.getDouble(i * 32 + 16), this.value.getDouble(i * 32 + 24))) {
-                changed = true;
-            }
-            vector.get(i * 32, this.value);
-        }
-        if (changed) {
-            this.upload();
+            values[i].get(i * 32, this.value);
         }
     }
 
@@ -1135,7 +875,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         for (int i = 0; i < length; i++) {
             if (this.value.getLong(i * 8) != values[i]) {
                 this.value.asLongBuffer().put(0, values, 0, length);
-                this.upload();
                 break;
             }
         }
@@ -1143,42 +882,12 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
 
     @Override
     public void setHandle(long value) {
-        if (this.type != Type.SAMPLER || !VeilRenderSystem.bindlessTextureSupported() ||
-                this.value.getLong(0) == value) {
-            return;
-        }
-
-        this.value.limit(this.type.getBytes() * this.length);
-        this.value.putLong(0, value);
-
-        if (VeilRenderSystem.separateShaderObjectsSupported()) {
-            glProgramUniformHandleui64vARB(this.program.getAsInt(), this.location, this.value.asLongBuffer());
-        } else {
-            glUniformHandleui64vARB(this.location, this.value.asLongBuffer());
-        }
+        throw new UnsupportedOperationException("Bind textures by GpuTextureView and GpuSampler, not GL handles");
     }
 
     @Override
     public void setHandles(long... values) {
-        if (this.type != Type.SAMPLER || !VeilRenderSystem.bindlessTextureSupported()) {
-            return;
-        }
-
-        int length = Math.min(this.value.capacity() / this.type.getBytes(), values.length);
-        for (int i = 0; i < length; i++) {
-            if (this.value.getLong(i * 8) != values[i]) {
-                this.value.limit(this.type.getBytes() * this.length);
-
-                LongBuffer longBuffer = this.value.asLongBuffer();
-                longBuffer.put(0, values, 0, length);
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniformHandleui64vARB(this.program.getAsInt(), this.location, longBuffer);
-                } else {
-                    glUniformHandleui64vARB(this.location, longBuffer);
-                }
-                break;
-            }
-        }
+        throw new UnsupportedOperationException("Bind textures by GpuTextureView and GpuSampler, not GL handles");
     }
 
     @Override
@@ -1195,7 +904,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         value.get(this.value);
-        this.uploadMatrix(transpose);
     }
 
     @Override
@@ -1217,7 +925,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         value.get(this.value);
-        this.uploadMatrix(transpose);
     }
 
     @Override
@@ -1246,7 +953,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         value.get(this.value);
-        this.uploadMatrix(transpose);
     }
 
     @Override
@@ -1265,7 +971,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         value.get(this.value);
-        this.uploadMatrix(transpose);
     }
 
     @Override
@@ -1284,7 +989,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         value.get(this.value);
-        this.uploadMatrix(!transpose);
     }
 
     @Override
@@ -1309,7 +1013,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         value.get(this.value);
-        this.uploadMatrix(!transpose);
     }
 
     @Override
@@ -1334,12 +1037,11 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         value.get(this.value);
-        this.uploadMatrix(transpose);
     }
 
     @Override
     public void setMatrix(Matrix2dc value, boolean transpose) {
-        if (this.type != Type.MATRIX2x2) {
+        if (this.type != Type.DOUBLE_MATRIX2x2) {
             return;
         }
 
@@ -1351,12 +1053,11 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         value.get(this.value);
-        this.uploadMatrix(transpose);
     }
 
     @Override
     public void setMatrix(Matrix3dc value, boolean transpose) {
-        if (this.type != Type.MATRIX3x3) {
+        if (this.type != Type.DOUBLE_MATRIX3x3) {
             return;
         }
 
@@ -1373,7 +1074,6 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         value.get(this.value);
-        this.uploadMatrix(transpose);
     }
 
     @Override
@@ -1402,12 +1102,11 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         value.get(this.value);
-        this.uploadMatrix(transpose);
     }
 
     @Override
     public void setMatrix2x3(Matrix3x2dc value, boolean transpose) {
-        if (this.type != Type.MATRIX2x3) {
+        if (this.type != Type.DOUBLE_MATRIX2x3) {
             return;
         }
 
@@ -1421,12 +1120,11 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         value.get(this.value);
-        this.uploadMatrix(transpose);
     }
 
     @Override
     public void setMatrix3x2(Matrix3x2dc value, boolean transpose) {
-        if (this.type != Type.MATRIX3x2) {
+        if (this.type != Type.DOUBLE_MATRIX3x2) {
             return;
         }
 
@@ -1440,12 +1138,11 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         value.get(this.value);
-        this.uploadMatrix(!transpose);
     }
 
     @Override
     public void setMatrix3x4(Matrix4x3dc value, boolean transpose) {
-        if (this.type != Type.MATRIX3x4) {
+        if (this.type != Type.DOUBLE_MATRIX3x4) {
             return;
         }
 
@@ -1465,12 +1162,11 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         value.get(this.value);
-        this.uploadMatrix(!transpose);
     }
 
     @Override
     public void setMatrix4x3(Matrix4x3dc value, boolean transpose) {
-        if (this.type != Type.MATRIX4x3) {
+        if (this.type != Type.DOUBLE_MATRIX4x3) {
             return;
         }
 
@@ -1490,6 +1186,5 @@ public class ShaderUniformImpl implements ShaderUniform, NativeResource {
         }
 
         value.get(this.value);
-        this.uploadMatrix(transpose);
     }
 }

@@ -26,7 +26,7 @@ public interface RegistryObject<T> extends Supplier<T> {
      * @return the id of the object
      */
     default Identifier getId() {
-        return this.getResourceKey().location();
+        return this.getResourceKey().identifier();
     }
 
     /**

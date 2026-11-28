@@ -33,7 +33,7 @@ public class DynamicCubemapTexture extends CubemapTexture {
     private void init(int face, int width, int height) {
         this.width[face] = width;
         this.height[face] = height;
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0L);
     }
 
@@ -51,7 +51,7 @@ public class DynamicCubemapTexture extends CubemapTexture {
         GlStateManager._texParameter(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAX_LOD, 0);
         GlStateManager._texParameter(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_LOD_BIAS, 0.0F);
 
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         for (int i = 0; i < 6; i++) {
             this.init(i, width, height);
         }
@@ -67,7 +67,7 @@ public class DynamicCubemapTexture extends CubemapTexture {
 
         int width = image.getWidth();
         int height = image.getHeight();
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         PipelineNativeImageAccessor accessor = (PipelineNativeImageAccessor) (Object) image;
         accessor.invokeCheckAllocated();
         GlStateManager._pixelStore(GL_UNPACK_ROW_LENGTH, 0);
@@ -107,7 +107,7 @@ public class DynamicCubemapTexture extends CubemapTexture {
 
         int width = image.getWidth();
         int height = image.getHeight();
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         PipelineNativeImageAccessor accessor = (PipelineNativeImageAccessor) (Object) image;
         accessor.invokeCheckAllocated();
         GlStateManager._pixelStore(GL_UNPACK_ROW_LENGTH, 0);

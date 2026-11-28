@@ -4,8 +4,8 @@ import com.google.common.base.Suppliers;
 import com.mojang.renderpearl.backend.opengl.GlStateManager;
 import com.mojang.blaze3d.platform.Window;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.BufferUploader;
-import com.mojang.blaze3d.vertex.VertexBuffer;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import foundry.imgui.api.ImGuiMC;
 import foundry.veil.Veil;
 import foundry.veil.api.client.necromancer.render.NecromancerRenderer;
@@ -23,10 +23,10 @@ import foundry.veil.api.client.render.post.PostPipeline;
 import foundry.veil.api.client.render.post.PostProcessingManager;
 import foundry.veil.api.client.render.profiler.RenderProfilerCounter;
 import foundry.veil.api.client.render.profiler.VeilRenderProfiler;
-import foundry.veil.api.client.render.rendertype.VeilRenderType;
 import foundry.veil.api.client.render.shader.ShaderManager;
 import foundry.veil.api.client.render.shader.block.ShaderBlock;
 import foundry.veil.api.client.render.shader.program.ShaderProgram;
+import foundry.veil.api.client.render.shader.texture.ShaderTextureSource;
 import foundry.veil.api.client.render.texture.VeilPreloadedTexture;
 import foundry.veil.api.compat.SodiumCompat;
 import foundry.veil.api.event.VeilRenderLevelStageEvent;
@@ -34,23 +34,16 @@ import foundry.veil.api.flare.modifier.RandomnessController;
 import foundry.veil.api.quasar.registry.RenderStyleRegistry;
 import foundry.veil.ext.LevelRendererExtension;
 import foundry.veil.ext.TextureManagerExtension;
-import foundry.veil.ext.VertexBufferExtension;
 import foundry.veil.impl.client.imgui.AdvancedFboImGuiAreaImpl;
 import foundry.veil.impl.client.necromancer.render.NecromancerRenderDispatcher;
-import foundry.veil.impl.client.render.dynamicbuffer.VanillaShaderCompiler;
 import foundry.veil.impl.client.render.light.VoxelShadowGrid;
 import foundry.veil.impl.client.render.pipeline.VeilBloomRenderer;
 import foundry.veil.impl.client.render.pipeline.VeilShaderBlockState;
 import foundry.veil.impl.client.render.pipeline.VeilShaderBufferCache;
 import foundry.veil.impl.client.render.profiler.VeilRenderProfilerImpl;
-import foundry.veil.impl.client.render.shader.program.ShaderProgramImpl;
-import foundry.veil.mixin.pipeline.accessor.PipelineBufferSourceAccessor;
 import foundry.veil.platform.VeilEventPlatform;
 import net.minecraft.util.Util;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.rendertype.RenderType;
-import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.ReloadableResourceManager;
@@ -72,7 +65,6 @@ import java.util.concurrent.Executor;
 import java.util.function.*;
 
 import static org.lwjgl.opengl.ARBDirectStateAccess.glCreateTextures;
-import static org.lwjgl.opengl.ARBDirectStateAccess.glCreateVertexArrays;
 import static org.lwjgl.opengl.ARBTextureFilterAnisotropic.GL_MAX_TEXTURE_MAX_ANISOTROPY;
 import static org.lwjgl.opengl.GL11C.glGetInteger;
 import static org.lwjgl.opengl.GL30C.GL_MAX_COLOR_ATTACHMENTS;
@@ -84,17 +76,9 @@ import static org.lwjgl.opengl.GL43C.*;
  */
 public final class VeilRenderSystem {
 
-    /**
-     * Output state for drawing into the bloom framebuffer.
-     */
-    public static final RenderStateShard.OutputStateShard BLOOM_SHARD = new RenderStateShard.OutputStateShard(Veil.MODID + ":bloom", VeilBloomRenderer::setupRenderState, VeilBloomRenderer::clearRenderState);
-
     private static final Executor RENDER_THREAD_EXECUTOR = task -> {
-        if (!RenderSystem.isOnRenderThread()) {
-            RenderSystem.recordRenderCall(task::run);
-        } else {
-            task.run();
-        }
+        if (RenderSystem.isOnRenderThread()) task.run();
+        else Minecraft.getInstance().execute(task);
     };
     private static final Set<Identifier> ERRORED_SHADERS = new HashSet<>();
     private static final VeilShaderBlockState UNIFORM_BLOCK_STATE = new VeilShaderBlockState();
@@ -218,9 +202,9 @@ public final class VeilRenderSystem {
     });
 
     private static final Supplier<Vector2ic> MAX_FRAMEBUFFER_SIZE = Suppliers.memoize(() -> {
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         if (!GL.getCapabilities().OpenGL43) {
-            int maxSupportedTextureSize = RenderSystem.maxSupportedTextureSize();
+            int maxSupportedTextureSize = RenderSystem.getDevice().getDeviceInfo().limits().maxTextureSize();
             return new Vector2i(maxSupportedTextureSize, maxSupportedTextureSize);
         }
         int width = glGetInteger(GL_MAX_FRAMEBUFFER_WIDTH);
@@ -228,7 +212,7 @@ public final class VeilRenderSystem {
         return new Vector2i(width, height);
     });
     private static final Supplier<Vector3ic> MAX_COMPUTE_WORK_GROUP_COUNT = Suppliers.memoize(() -> {
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         if (!COMPUTE_SUPPORTED.getAsBoolean()) {
             return new Vector3i();
         }
@@ -239,7 +223,7 @@ public final class VeilRenderSystem {
         return new Vector3i(width, height, depth);
     });
     private static final Supplier<Vector3ic> MAX_COMPUTE_WORK_GROUP_SIZE = Suppliers.memoize(() -> {
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         if (!COMPUTE_SUPPORTED.getAsBoolean()) {
             return new Vector3i();
         }
@@ -261,10 +245,15 @@ public final class VeilRenderSystem {
     private static VeilRenderer renderer;
     private static GpuVendor gpuVendor;
     private static Identifier shaderLocation;
-    private static int screenQuadVao;
+    private static Supplier<ShaderProgram> selectedShader = () -> null;
     private static IntBuffer emptySamplers;
 
     private VeilRenderSystem() {
+    }
+
+    public static boolean isOpenGl() {
+        var device = RenderSystem.tryGetDevice();
+        return device != null && "OpenGL".equals(device.getDeviceInfo().backendName());
     }
 
     private static BooleanSupplier glCapability(Function<GLCapabilities, Boolean> delegate) {
@@ -274,10 +263,10 @@ public final class VeilRenderSystem {
 
             @Override
             public boolean getAsBoolean() {
-                RenderSystem.assertOnRenderThreadOrInit();
+                RenderSystem.assertOnRenderThread();
                 if (!this.initialized) {
                     this.initialized = true;
-                    return this.value = delegate.apply(GL.getCapabilities());
+                    return this.value = isOpenGl() && delegate.apply(GL.getCapabilities());
                 }
                 return this.value;
             }
@@ -290,7 +279,7 @@ public final class VeilRenderSystem {
 
             @Override
             public int getAsInt() {
-                RenderSystem.assertOnRenderThreadOrInit();
+                RenderSystem.assertOnRenderThread();
                 if (this.value == Integer.MAX_VALUE) {
                     return this.value = delegate.getAsInt();
                 }
@@ -305,7 +294,7 @@ public final class VeilRenderSystem {
 
             @Override
             public long getAsLong() {
-                RenderSystem.assertOnRenderThreadOrInit();
+                RenderSystem.assertOnRenderThread();
                 if (this.value == Long.MAX_VALUE) {
                     return this.value = delegate.getAsLong();
                 }
@@ -320,7 +309,7 @@ public final class VeilRenderSystem {
 
             @Override
             public T get() {
-                RenderSystem.assertOnRenderThreadOrInit();
+                RenderSystem.assertOnRenderThread();
                 if (this.value == null) {
                     return this.value = delegate.get();
                 }
@@ -408,13 +397,16 @@ public final class VeilRenderSystem {
         return ((TextureManagerExtension) Minecraft.getInstance().getTextureManager()).veil$registerPreloadedTexture(path, texture, executor);
     }
 
-    /**
-     * Draws a quad onto the full screen.
-     */
+    /** Draws a fullscreen triangle using the selected Veil shader and framebuffer. */
     public static void drawScreenQuad() {
-        GlStateManager._glBindVertexArray(screenQuadVao);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 3);
-        VertexBuffer.unbind();
+        ShaderProgram shader = Objects.requireNonNull(getShader(), "Select a Veil shader before drawing");
+        AdvancedFbo framebuffer = FramebufferStack.getDrawFramebuffer();
+        shader.setDefaultUniforms(PrimitiveTopology.TRIANGLES);
+        shader.prepareDraw(ShaderTextureSource.GLOBAL_CONTEXT, framebuffer.getColorFormats());
+        try (RenderPass pass = framebuffer.createRenderPass("Veil: " + shader.getName())) {
+            shader.bind(pass);
+            pass.draw(3, 1, 0, 0);
+        }
     }
 
     /**
@@ -447,72 +439,12 @@ public final class VeilRenderSystem {
      * @return The Veil shader instance applied or <code>null</code> if there was an error
      */
     public static @Nullable ShaderProgram setShader(Supplier<ShaderProgram> shader) {
-        RenderSystem.setShader(() -> {
-            ShaderProgram program = shader.get();
-            return program != null ? VeilRenderBridge.toShaderInstance(program) : null;
-        });
-
+        selectedShader = Objects.requireNonNull(shader);
         ShaderProgram value = getShader();
         if (value == null && shaderLocation != null && ERRORED_SHADERS.add(shaderLocation)) {
             Veil.LOGGER.error("Failed to apply shader: {}", shaderLocation);
         }
         return value;
-    }
-
-    /**
-     * Draws instances of the specified vertex buffer.
-     *
-     * @param vbo       The vertex buffer to draw
-     * @param instances The number of instances to draw
-     * @see <a target="_blank" href="http://docs.gl/gl4/glDrawArraysInstanced">Reference Page</a>
-     * @see VeilRenderBridge#patchState(int) for tesselation
-     */
-    public static void drawInstanced(VertexBuffer vbo, int instances) {
-        ((VertexBufferExtension) vbo).veil$drawInstanced(instances);
-    }
-
-    /**
-     * Draws indirect instances of the specified vertex buffer.
-     *
-     * @param vbo       The vertex buffer to draw
-     * @param indirect  A pointer into the currently bound {@link GL40C#GL_DRAW_INDIRECT_BUFFER} or the address of a struct containing draw data
-     * @param drawCount The number of primitives to draw
-     * @param stride    The offset between indirect elements
-     * @see <a href="http://docs.gl/gl4/glMultiDrawElementsIndirect">Reference Page</a>
-     * @see VeilRenderBridge#patchState(int) for tesselation
-     */
-    public static void drawIndirect(VertexBuffer vbo, long indirect, int drawCount, int stride) {
-        ((VertexBufferExtension) vbo).veil$drawIndirect(indirect, drawCount, stride);
-    }
-
-    /**
-     * Finishes the last batch of the specified buffer builder if it has the same name.
-     *
-     * @param source The source to end the buffer for
-     * @param name   The name of the buffer to end
-     */
-    public static void endLastBatch(MultiBufferSource.BufferSource source, String name) {
-        if (source instanceof PipelineBufferSourceAccessor accessor) {
-            RenderType renderType = accessor.getLastSharedType();
-            if (renderType != null && VeilRenderType.getName(renderType).equals(name)) {
-                source.endLastBatch();
-            }
-        }
-    }
-
-    /**
-     * Finishes the last batch of the specified buffer builder if it is the same render type.
-     *
-     * @param source     The source to end the buffer for
-     * @param renderType The render type to end
-     */
-    public static void endLastBatch(MultiBufferSource.BufferSource source, RenderType renderType) {
-        if (source instanceof PipelineBufferSourceAccessor accessor) {
-            RenderType lastSharedType = accessor.getLastSharedType();
-            if (lastSharedType != null && lastSharedType.equals(renderType)) {
-                source.endLastBatch();
-            }
-        }
     }
 
     /**
@@ -540,16 +472,6 @@ public final class VeilRenderSystem {
                 Veil.LOGGER.error("[OpenGL Error] 0x{}", Integer.toHexString(error).toUpperCase(Locale.ROOT));
             }
         }
-    }
-
-    /**
-     * Retrieves the number of indices in the specified vertex buffer.
-     *
-     * @param vbo The vertex buffer to query
-     * @return The number of indices in the buffer
-     */
-    public static int getIndexCount(VertexBuffer vbo) {
-        return ((VertexBufferExtension) vbo).veil$getIndexCount();
     }
 
     /**
@@ -744,7 +666,7 @@ public final class VeilRenderSystem {
      * @return The GL maximum amount of color attachments a framebuffer can have
      */
     public static int maxColorAttachments() {
-        return MAX_COLOR_ATTACHMENTS.getAsInt();
+        return RenderSystem.getDevice().getDeviceInfo().limits().maxColorAttachments();
     }
 
     /**
@@ -829,7 +751,7 @@ public final class VeilRenderSystem {
      * @return The GL maximum texture anisotropy value
      */
     public static float maxTextureAnisotropy() {
-        return MAX_TEXTURE_ANISOTROPY.get();
+        return RenderSystem.getDevice().getDeviceInfo().limits().maxAnisotropy();
     }
 
     /**
@@ -920,7 +842,7 @@ public final class VeilRenderSystem {
      * @return The GL offset byte alignment requirement of uniform buffers
      */
     public static int uniformBufferAlignment() {
-        return UNIFORM_BUFFER_OFFSET_ALIGNMENT.getAsInt();
+        return RenderSystem.getDevice().getDeviceInfo().limits().minUniformOffsetAlignment();
     }
 
     /**
@@ -940,7 +862,7 @@ public final class VeilRenderSystem {
      * @param block The block to bind
      */
     public static void bind(CharSequence name, ShaderBlock<?> block) {
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         UNIFORM_BLOCK_STATE.bind(name, block);
     }
 
@@ -954,7 +876,7 @@ public final class VeilRenderSystem {
      * @throws IllegalArgumentException If the layout is not registered
      */
     public static void bind(VeilShaderBufferLayout<?> layout) throws IllegalArgumentException {
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         SHADER_BUFFER_CACHE.bind(layout);
     }
 
@@ -965,7 +887,7 @@ public final class VeilRenderSystem {
      * @param block The block to unbind
      */
     public static void unbind(ShaderBlock<?> block) {
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         UNIFORM_BLOCK_STATE.unbind(block);
     }
 
@@ -977,7 +899,7 @@ public final class VeilRenderSystem {
      * @throws IllegalArgumentException If the layout is not registered
      */
     public static void unbind(VeilShaderBufferLayout<?> layout) throws IllegalArgumentException {
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         SHADER_BUFFER_CACHE.unbind(layout);
     }
 
@@ -990,7 +912,7 @@ public final class VeilRenderSystem {
      * @throws IllegalArgumentException If the layout is not registered
      */
     public static <T> @Nullable ShaderBlock<T> getBlock(VeilShaderBufferLayout<T> layout) throws IllegalArgumentException {
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         return SHADER_BUFFER_CACHE.getBlock(layout);
     }
 
@@ -1000,7 +922,6 @@ public final class VeilRenderSystem {
      * @param vao The vao to bind
      */
     public static void bindVertexArray(int vao) {
-        BufferUploader.invalidate();
         GlStateManager._glBindVertexArray(vao);
     }
 
@@ -1100,8 +1021,7 @@ public final class VeilRenderSystem {
      * @return The actual shader reference to use while rendering or <code>null</code> if no shader is selected or the selected shader is from Vanilla Minecraft
      */
     public static @Nullable ShaderProgram getShader() {
-        ShaderInstance shader = RenderSystem.getShader();
-        return shader instanceof ShaderProgramImpl.Wrapper wrapper ? wrapper.program() : null;
+        return selectedShader.get();
     }
 
     /**
@@ -1152,7 +1072,6 @@ public final class VeilRenderSystem {
     @ApiStatus.Internal
     public static void bootstrap() {
         VeilEventPlatform.INSTANCE.onVeilShaderCompile((shaderManager, updatedPrograms) -> {
-            UNIFORM_BLOCK_STATE.onShaderCompile();
             SHADER_BUFFER_CACHE.onShaderCompile(updatedPrograms);
             ERRORED_SHADERS.clear();
         });
@@ -1173,7 +1092,6 @@ public final class VeilRenderSystem {
                 rebuildChunks();
             }
 
-            UNIFORM_BLOCK_STATE.onShaderCompile();
         });
         VeilEventPlatform.INSTANCE.onVeilRegisterGlobalControllers(registry -> {
             registry.registerGlobalController(RandomnessController.INSTANCE);
@@ -1189,9 +1107,7 @@ public final class VeilRenderSystem {
 
         Window window = client.getWindow();
         renderer = new VeilRenderer(resourceManager, window);
-        screenQuadVao = directStateAccessSupported() ? glCreateVertexArrays() : glGenVertexArrays();
-        VeilDebug.get().objectLabel(GL_VERTEX_ARRAY, screenQuadVao, "Screen Quad Vertex Array");
-        emptySamplers = MemoryUtil.memCallocInt(maxCombinedTextureUnits());
+        if (isOpenGl()) emptySamplers = MemoryUtil.memCallocInt(maxCombinedTextureUnits());
     }
 
     @ApiStatus.Internal
@@ -1218,20 +1134,19 @@ public final class VeilRenderSystem {
         }
 
         VeilRenderProfilerImpl.endFrame();
-        UNIFORM_BLOCK_STATE.clearUsedBindings();
-        VanillaShaderCompiler.clear();
 
         VeilDebug.MESSAGE_ID.set(0);
     }
 
     @ApiStatus.Internal
-    public static void clearShaderBlocks() {
-        SHADER_BUFFER_CACHE.unbindPacked();
+    public static @Nullable ShaderBlock<?> getBoundBlock(String name) {
+        return UNIFORM_BLOCK_STATE.get(name);
     }
 
     @ApiStatus.Internal
     public static void shaderUpdate() {
         shaderLocation = null;
+        selectedShader = () -> null;
     }
 
     @ApiStatus.Internal
@@ -1250,8 +1165,9 @@ public final class VeilRenderSystem {
             renderer.free();
         }
         VoxelShadowGrid.close();
-        glDeleteVertexArrays(screenQuadVao);
         MemoryUtil.memFree(emptySamplers);
+        emptySamplers = null;
+        shaderUpdate();
         SHADER_BUFFER_CACHE.free();
         RenderStyleRegistry.freeRenderStyles();
     }

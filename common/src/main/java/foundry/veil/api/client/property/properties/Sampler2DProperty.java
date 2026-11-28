@@ -3,10 +3,9 @@ package foundry.veil.api.client.property.properties;
 import com.mojang.serialization.MapCodec;
 import foundry.veil.api.client.property.Property;
 import foundry.veil.api.client.registry.PropertyRegistry;
+import foundry.veil.api.client.render.shader.program.ShaderProgram;
 import foundry.veil.api.flare.modifier.PropertyModifier;
 import gg.moonflower.molangcompiler.api.MolangExpression;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.resources.Identifier;
 
@@ -25,10 +24,12 @@ public class Sampler2DProperty extends Property<AbstractTexture> {
     }
 
     @Override
-    public void applyValue(String name, ShaderInstance shader) {
-        shader.setSampler(name, Minecraft.getInstance().getTextureManager().getTexture(source).getId());
-        // Shader must be re-applied for the sampler to take effect
-        shader.apply();
+    public void applyValue(String name, ShaderProgram shader) {
+        if (this.overrideValue != null) {
+            shader.setTexture(name, this.overrideValue);
+        } else {
+            shader.setTexture(name, this.source);
+        }
     }
 
     @Override

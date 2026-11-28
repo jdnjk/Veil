@@ -1,15 +1,12 @@
 package foundry.veil.api.client.render.shader.uniform;
 
-import foundry.veil.api.client.render.VeilRenderSystem;
-import foundry.veil.api.client.render.shader.program.ShaderUniformCache;
-import net.minecraft.client.renderer.ShaderInstance;
 import org.joml.*;
 
+import java.lang.Math;
 import java.nio.ByteBuffer;
 
 import static org.lwjgl.opengl.ARBGPUShaderFP64.*;
 import static org.lwjgl.opengl.ARBGPUShaderInt64.*;
-import static org.lwjgl.opengl.ARBSeparateShaderObjects.*;
 import static org.lwjgl.opengl.GL20C.*;
 import static org.lwjgl.opengl.GL30C.*;
 
@@ -29,8 +26,10 @@ public interface ShaderUniform extends ShaderUniformAccess {
     String getName();
 
     /**
-     * @return The location of the uniform in the shader
+     * @return The offset of this uniform inside the uniform block, or <code>-1</code> if it is not part of it
+     * @deprecated Uniforms no longer have a GL location. This is now the byte offset inside the uniform block.
      */
+    @Deprecated
     int getLocation();
 
     /**
@@ -282,778 +281,73 @@ public interface ShaderUniform extends ShaderUniformAccess {
         /**
          * @since 2.0.0
          */
-        SAMPLER(0) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform1iv(program, location, buffer.asIntBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform1iv(location, buffer.asIntBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        FLOAT(Float.BYTES) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform1fv(program, location, buffer.asFloatBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform1fv(location, buffer.asFloatBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        FLOAT_VEC2(Float.BYTES * 2) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform2fv(program, location, buffer.asFloatBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform2fv(location, buffer.asFloatBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        FLOAT_VEC3(Float.BYTES * 3) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform3fv(program, location, buffer.asFloatBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform3fv(location, buffer.asFloatBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        FLOAT_VEC4(Float.BYTES * 4) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform4fv(program, location, buffer.asFloatBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform4fv(location, buffer.asFloatBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        INT(Integer.BYTES) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform1iv(program, location, buffer.asIntBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform1iv(location, buffer.asIntBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        INT_VEC2(Integer.BYTES * 2) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform2iv(program, location, buffer.asIntBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform2iv(location, buffer.asIntBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        INT_VEC3(Integer.BYTES * 3) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform3iv(program, location, buffer.asIntBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform3iv(location, buffer.asIntBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        INT_VEC4(Integer.BYTES * 4) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform4iv(program, location, buffer.asIntBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform4iv(location, buffer.asIntBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        UNSIGNED_INT(Integer.BYTES) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform1uiv(program, location, buffer.asIntBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform1uiv(location, buffer.asIntBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        UNSIGNED_INT_VEC2(Integer.BYTES * 2) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform2uiv(program, location, buffer.asIntBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform2uiv(location, buffer.asIntBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        UNSIGNED_INT_VEC3(Integer.BYTES * 3) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform3uiv(program, location, buffer.asIntBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform3uiv(location, buffer.asIntBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        UNSIGNED_INT_VEC4(Integer.BYTES * 4) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform4uiv(program, location, buffer.asIntBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform4uiv(location, buffer.asIntBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        MATRIX2x2(Float.BYTES * 2 * 2) {
-            @Override
-            public void uploadAsMatrix(int program, int location, boolean transpose, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniformMatrix2fv(program, location, transpose, buffer.asFloatBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniformMatrix2fv(location, transpose, buffer.asFloatBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        MATRIX3x3(Float.BYTES * 3 * 3) {
-            @Override
-            public void uploadAsMatrix(int program, int location, boolean transpose, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniformMatrix3fv(program, location, transpose, buffer.asFloatBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniformMatrix3fv(location, transpose, buffer.asFloatBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        MATRIX4x4(Float.BYTES * 4 * 4) {
-            @Override
-            public void uploadAsMatrix(int program, int location, boolean transpose, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniformMatrix4fv(program, location, transpose, buffer.asFloatBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniformMatrix4fv(location, transpose, buffer.asFloatBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        MATRIX2x3(Float.BYTES * 2 * 3) {
-            @Override
-            public void uploadAsMatrix(int program, int location, boolean transpose, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniformMatrix2x3fv(program, location, transpose, buffer.asFloatBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniformMatrix2x3fv(location, transpose, buffer.asFloatBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        MATRIX3x2(Float.BYTES * 3 * 2) {
-            @Override
-            public void uploadAsMatrix(int program, int location, boolean transpose, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniformMatrix3x2fv(program, location, transpose, buffer.asFloatBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniformMatrix3x2fv(location, transpose, buffer.asFloatBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        MATRIX2x4(Float.BYTES * 2 * 4) {
-            @Override
-            public void uploadAsMatrix(int program, int location, boolean transpose, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniformMatrix2x4fv(program, location, transpose, buffer.asFloatBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniformMatrix2x4fv(location, transpose, buffer.asFloatBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        MATRIX4x2(Float.BYTES * 4 * 2) {
-            @Override
-            public void uploadAsMatrix(int program, int location, boolean transpose, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniformMatrix4x2fv(program, location, transpose, buffer.asFloatBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniformMatrix4x2fv(location, transpose, buffer.asFloatBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        MATRIX3x4(Float.BYTES * 3 * 4) {
-            @Override
-            public void uploadAsMatrix(int program, int location, boolean transpose, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniformMatrix3x4fv(program, location, transpose, buffer.asFloatBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniformMatrix3x4fv(location, transpose, buffer.asFloatBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        MATRIX4x3(Float.BYTES * 4 * 3) {
-            @Override
-            public void uploadAsMatrix(int program, int location, boolean transpose, ByteBuffer buffer) {
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniformMatrix4x3fv(program, location, transpose, buffer.asFloatBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniformMatrix4x3fv(location, transpose, buffer.asFloatBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
+        SAMPLER(Integer.BYTES, 1, 0, 1),
+        FLOAT(Float.BYTES, 1, 4, 4),
+        FLOAT_VEC2(Float.BYTES * 2, 1, 8, 8),
+        FLOAT_VEC3(Float.BYTES * 3, 1, 12, 16),
+        FLOAT_VEC4(Float.BYTES * 4, 1, 16, 16),
+        INT(Integer.BYTES, 1, 4, 4),
+        INT_VEC2(Integer.BYTES * 2, 1, 8, 8),
+        INT_VEC3(Integer.BYTES * 3, 1, 12, 16),
+        INT_VEC4(Integer.BYTES * 4, 1, 16, 16),
+        UNSIGNED_INT(Integer.BYTES, 1, 4, 4),
+        UNSIGNED_INT_VEC2(Integer.BYTES * 2, 1, 8, 8),
+        UNSIGNED_INT_VEC3(Integer.BYTES * 3, 1, 12, 16),
+        UNSIGNED_INT_VEC4(Integer.BYTES * 4, 1, 16, 16),
+        MATRIX2x2(Float.BYTES * 2 * 2, 2, 32, 16),
+        MATRIX3x3(Float.BYTES * 3 * 3, 3, 48, 16),
+        MATRIX4x4(Float.BYTES * 4 * 4, 4, 64, 16),
+        MATRIX2x3(Float.BYTES * 2 * 3, 2, 32, 16),
+        MATRIX3x2(Float.BYTES * 3 * 2, 3, 48, 16),
+        MATRIX2x4(Float.BYTES * 2 * 4, 2, 32, 16),
+        MATRIX4x2(Float.BYTES * 4 * 2, 4, 64, 16),
+        MATRIX3x4(Float.BYTES * 3 * 4, 3, 48, 16),
+        MATRIX4x3(Float.BYTES * 4 * 3, 4, 64, 16),
 
-        DOUBLE(Double.BYTES) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderFloat64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Floats are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform1dv(program, location, buffer.asDoubleBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform1dv(location, buffer.asDoubleBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        DOUBLE_VEC2(Double.BYTES * 2) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderFloat64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Floats are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform2dv(program, location, buffer.asDoubleBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform2dv(location, buffer.asDoubleBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        DOUBLE_VEC3(Double.BYTES * 3) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderFloat64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Floats are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform3dv(program, location, buffer.asDoubleBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform3dv(location, buffer.asDoubleBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        DOUBLE_VEC4(Double.BYTES * 4) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderFloat64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Floats are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform4dv(program, location, buffer.asDoubleBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform4dv(location, buffer.asDoubleBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        LONG(Long.BYTES) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderInt64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Integers are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform1i64vARB(program, location, buffer.asLongBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform1i64vARB(location, buffer.asLongBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        LONG_VEC2(Long.BYTES * 2) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderInt64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Integers are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform2i64vARB(program, location, buffer.asLongBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform2i64vARB(location, buffer.asLongBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        LONG_VEC3(Long.BYTES * 3) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderInt64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Integers are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform3i64vARB(program, location, buffer.asLongBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform3i64vARB(location, buffer.asLongBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        LONG_VEC4(Long.BYTES * 4) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderInt64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Integers are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform4i64vARB(program, location, buffer.asLongBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform4i64vARB(location, buffer.asLongBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        UNSIGNED_LONG(Long.BYTES) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderInt64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Integers are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform1ui64vARB(program, location, buffer.asLongBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform1ui64vARB(location, buffer.asLongBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        UNSIGNED_LONG_VEC2(Long.BYTES * 2) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderInt64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Integers are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform2ui64vARB(program, location, buffer.asLongBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform2ui64vARB(location, buffer.asLongBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        UNSIGNED_LONG_VEC3(Long.BYTES * 3) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderInt64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Integers are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform3ui64vARB(program, location, buffer.asLongBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform3ui64vARB(location, buffer.asLongBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        UNSIGNED_LONG_VEC4(Long.BYTES * 4) {
-            @Override
-            public void upload(int program, int location, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderInt64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Integers are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniform4ui64vARB(program, location, buffer.asLongBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniform4ui64vARB(location, buffer.asLongBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        DOUBLE_MATRIX2x2(Double.BYTES * 2 * 2) {
-            @Override
-            public void uploadAsMatrix(int program, int location, boolean transpose, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderFloat64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Floats are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniformMatrix2dv(program, location, transpose, buffer.asDoubleBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniformMatrix2dv(location, transpose, buffer.asDoubleBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        DOUBLE_MATRIX3x3(Double.BYTES * 3 * 3) {
-            @Override
-            public void uploadAsMatrix(int program, int location, boolean transpose, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderFloat64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Floats are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniformMatrix3dv(program, location, transpose, buffer.asDoubleBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniformMatrix3dv(location, transpose, buffer.asDoubleBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        DOUBLE_MATRIX4x4(Double.BYTES * 4 * 4) {
-            @Override
-            public void uploadAsMatrix(int program, int location, boolean transpose, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderFloat64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Floats are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniformMatrix4dv(program, location, transpose, buffer.asDoubleBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniformMatrix4dv(location, transpose, buffer.asDoubleBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        DOUBLE_MATRIX2x3(Double.BYTES * 2 * 3) {
-            @Override
-            public void uploadAsMatrix(int program, int location, boolean transpose, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderFloat64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Floats are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniformMatrix2x3dv(program, location, transpose, buffer.asDoubleBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniformMatrix2x3dv(location, transpose, buffer.asDoubleBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        DOUBLE_MATRIX3x2(Double.BYTES * 3 * 2) {
-            @Override
-            public void uploadAsMatrix(int program, int location, boolean transpose, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderFloat64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Floats are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniformMatrix3x2dv(program, location, transpose, buffer.asDoubleBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniformMatrix3x2dv(location, transpose, buffer.asDoubleBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        DOUBLE_MATRIX2x4(Double.BYTES * 2 * 4) {
-            @Override
-            public void uploadAsMatrix(int program, int location, boolean transpose, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderFloat64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Floats are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniformMatrix2x4dv(program, location, transpose, buffer.asDoubleBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniformMatrix2x4dv(location, transpose, buffer.asDoubleBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        DOUBLE_MATRIX4x2(Double.BYTES * 4 * 2) {
-            @Override
-            public void uploadAsMatrix(int program, int location, boolean transpose, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderFloat64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Floats are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniformMatrix4x2dv(program, location, transpose, buffer.asDoubleBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniformMatrix4x2dv(location, transpose, buffer.asDoubleBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        DOUBLE_MATRIX3x4(Double.BYTES * 3 * 4) {
-            @Override
-            public void uploadAsMatrix(int program, int location, boolean transpose, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderFloat64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Floats are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniformMatrix3x4dv(program, location, transpose, buffer.asDoubleBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniformMatrix3x4dv(location, transpose, buffer.asDoubleBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        },
-        DOUBLE_MATRIX4x3(Double.BYTES * 4 * 3) {
-            @Override
-            public void uploadAsMatrix(int program, int location, boolean transpose, ByteBuffer buffer) {
-                if (!VeilRenderSystem.gpuShaderFloat64BitSupported()) {
-                    throw new UnsupportedOperationException("64-Bit Floats are not supported");
-                }
-                if (VeilRenderSystem.separateShaderObjectsSupported()) {
-                    glProgramUniformMatrix4x3dv(program, location, transpose, buffer.asDoubleBuffer());
-                } else {
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(program);
-                    }
-                    glUniformMatrix4x3dv(location, transpose, buffer.asDoubleBuffer());
-                    if (program != ShaderInstance.lastProgramId) {
-                        glUseProgram(ShaderInstance.lastProgramId);
-                    }
-                }
-            }
-        };
+        DOUBLE(Double.BYTES, 1, 8, 8),
+        DOUBLE_VEC2(Double.BYTES * 2, 1, 16, 16),
+        DOUBLE_VEC3(Double.BYTES * 3, 1, 24, 32),
+        DOUBLE_VEC4(Double.BYTES * 4, 1, 32, 32),
+        LONG(Long.BYTES, 1, 8, 8),
+        LONG_VEC2(Long.BYTES * 2, 1, 16, 16),
+        LONG_VEC3(Long.BYTES * 3, 1, 24, 32),
+        LONG_VEC4(Long.BYTES * 4, 1, 32, 32),
+        UNSIGNED_LONG(Long.BYTES, 1, 8, 8),
+        UNSIGNED_LONG_VEC2(Long.BYTES * 2, 1, 16, 16),
+        UNSIGNED_LONG_VEC3(Long.BYTES * 3, 1, 24, 32),
+        UNSIGNED_LONG_VEC4(Long.BYTES * 4, 1, 32, 32),
+        DOUBLE_MATRIX2x2(Double.BYTES * 2 * 2, 2, 32, 16),
+        DOUBLE_MATRIX3x3(Double.BYTES * 3 * 3, 3, 96, 32),
+        DOUBLE_MATRIX4x4(Double.BYTES * 4 * 4, 4, 128, 32),
+        DOUBLE_MATRIX2x3(Double.BYTES * 2 * 3, 2, 64, 32),
+        DOUBLE_MATRIX3x2(Double.BYTES * 3 * 2, 3, 48, 16),
+        DOUBLE_MATRIX2x4(Double.BYTES * 2 * 4, 2, 64, 32),
+        DOUBLE_MATRIX4x2(Double.BYTES * 4 * 2, 4, 64, 16),
+        DOUBLE_MATRIX3x4(Double.BYTES * 3 * 4, 3, 96, 32),
+        DOUBLE_MATRIX4x3(Double.BYTES * 4 * 3, 4, 96, 32);
 
         private final int bytes;
+        private final int columns;
+        private final int std140Size;
+        private final int std140Alignment;
 
-        Type(int bytes) {
+        Type(int bytes, int columns, int std140Size, int std140Alignment) {
             this.bytes = bytes;
+            this.columns = columns;
+            this.std140Size = std140Size;
+            this.std140Alignment = std140Alignment;
         }
 
         public static Type byId(int type) {
-            if (ShaderUniformCache.isSampler(type)) {
-                return SAMPLER;
-            }
             return switch (type) {
                 case GL_FLOAT -> FLOAT;
                 case GL_FLOAT_VEC2 -> FLOAT_VEC2;
                 case GL_FLOAT_VEC3 -> FLOAT_VEC3;
                 case GL_FLOAT_VEC4 -> FLOAT_VEC4;
-                case GL_INT -> INT;
-                case GL_INT_VEC2 -> INT_VEC2;
-                case GL_INT_VEC3 -> INT_VEC3;
-                case GL_INT_VEC4 -> INT_VEC4;
+                case GL_BOOL, GL_INT -> INT;
+                case GL_BOOL_VEC2, GL_INT_VEC2 -> INT_VEC2;
+                case GL_BOOL_VEC3, GL_INT_VEC3 -> INT_VEC3;
+                case GL_BOOL_VEC4, GL_INT_VEC4 -> INT_VEC4;
                 case GL_UNSIGNED_INT -> UNSIGNED_INT;
                 case GL_UNSIGNED_INT_VEC2 -> UNSIGNED_INT_VEC2;
                 case GL_UNSIGNED_INT_VEC3 -> UNSIGNED_INT_VEC3;
@@ -1062,6 +356,10 @@ public interface ShaderUniform extends ShaderUniformAccess {
                 case GL_FLOAT_MAT3 -> MATRIX3x3;
                 case GL_FLOAT_MAT4 -> MATRIX4x4;
                 case GL_FLOAT_MAT2x3 -> MATRIX2x3;
+                case GL_FLOAT_MAT3x2 -> MATRIX3x2;
+                case GL_FLOAT_MAT2x4 -> MATRIX2x4;
+                case GL_FLOAT_MAT4x2 -> MATRIX4x2;
+                case GL_FLOAT_MAT4x3 -> MATRIX4x3;
                 case GL_FLOAT_MAT3x4 -> MATRIX3x4;
 
                 case GL_DOUBLE -> DOUBLE;
@@ -1080,23 +378,80 @@ public interface ShaderUniform extends ShaderUniformAccess {
                 case GL_DOUBLE_MAT3 -> DOUBLE_MATRIX3x3;
                 case GL_DOUBLE_MAT4 -> DOUBLE_MATRIX4x4;
                 case GL_DOUBLE_MAT2x3 -> DOUBLE_MATRIX2x3;
+                case GL_DOUBLE_MAT3x2 -> DOUBLE_MATRIX3x2;
+                case GL_DOUBLE_MAT2x4 -> DOUBLE_MATRIX2x4;
+                case GL_DOUBLE_MAT4x2 -> DOUBLE_MATRIX4x2;
+                case GL_DOUBLE_MAT4x3 -> DOUBLE_MATRIX4x3;
                 case GL_DOUBLE_MAT3x4 -> DOUBLE_MATRIX3x4;
-                default -> throw new AssertionError("Invalid Uniform Type: " + ShaderUniformCache.getName(type));
+                // Every other type is a handle: samplers, images, and any other opaque type
+                default -> SAMPLER;
             };
         }
 
-        public void upload(int program, int location, ByteBuffer buffer) {
-            throw new UnsupportedOperationException();
+        /**
+         * @return The size of a single element of this uniform in bytes, according to the std140 layout rules
+         */
+        public int std140Size() {
+            return this.std140Size;
         }
 
-        public void uploadAsMatrix(int program, int location, boolean transpose, ByteBuffer buffer) {
-            throw new UnsupportedOperationException();
+        /**
+         * @return The required byte alignment of this uniform, according to the std140 layout rules
+         */
+        public int std140Alignment() {
+            return this.std140Alignment;
+        }
+
+        /**
+         * @return The number of bytes a single element of this uniform occupies in an array
+         */
+        public int std140Stride() {
+            return align(this.std140Size, Math.max(16, this.std140Alignment));
+        }
+
+        /**
+         * @param arrayLength The number of elements in the uniform
+         * @return The number of bytes the uniform array occupies in the block
+         */
+        public int std140Size(int arrayLength) {
+            return Math.multiplyExact(this.std140Stride(), arrayLength);
+        }
+
+        /**
+         * Writes the packed values in <code>src</code> into the std140 block <code>dst</code>, starting at <code>offset</code>.
+         *
+         * @param dst    The block to write to
+         * @param offset The byte offset inside the block to start writing at
+         * @param src    The packed values to write. The element count is derived from the limit of this buffer
+         */
+        public void writeTo(ByteBuffer dst, int offset, ByteBuffer src) {
+            if (this == SAMPLER || this.bytes <= 0) {
+                return;
+            }
+
+            int columnBytes = this.bytes / this.columns;
+            int columnStride = this.std140Size / this.columns;
+            int elements = src.remaining() / this.bytes;
+            for (int element = 0; element < elements; element++) {
+                for (int column = 0; column < this.columns; column++) {
+                    int from = src.position() + element * this.bytes + column * columnBytes;
+                    int to = offset + element * this.std140Stride() + column * columnStride;
+                    dst.put(to, src, from, columnBytes);
+                }
+            }
+        }
+
+        /**
+         * @param size      The size to align
+         * @param alignment The alignment to use
+         * @return The size rounded up to the specified alignment
+         */
+        private static int align(int size, int alignment) {
+            int remainder = size % alignment;
+            return remainder == 0 ? size : size + alignment - remainder;
         }
 
         public int getBytes() {
-            if (this == SAMPLER) {
-                return VeilRenderSystem.bindlessTextureSupported() ? Long.BYTES : Integer.BYTES;
-            }
             return this.bytes;
         }
     }

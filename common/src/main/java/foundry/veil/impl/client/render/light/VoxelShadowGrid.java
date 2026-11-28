@@ -1,6 +1,9 @@
 package foundry.veil.impl.client.render.light;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.api.client.render.light.renderer.DDALightRenderer;
 import foundry.veil.api.client.render.light.renderer.LightTypeRenderer;
@@ -22,12 +25,6 @@ import java.nio.ByteBuffer;
 import java.util.Collection;
 import java.util.Objects;
 
-import static org.lwjgl.opengl.GL11C.*;
-import static org.lwjgl.opengl.GL12C.*;
-import static org.lwjgl.opengl.GL15C.*;
-import static org.lwjgl.opengl.GL21C.GL_PIXEL_UNPACK_BUFFER;
-import static org.lwjgl.opengl.GL30C.GL_R8;
-
 @ApiStatus.Internal
 public final class VoxelShadowGrid {
 
@@ -42,8 +39,10 @@ public final class VoxelShadowGrid {
     private static final int MAX_DIRTY_BACKLOG = 16384;
 
     private static final Vector3f uniformGridPos = new Vector3f();
-    private static int textureId;
-    private static int pboId;
+    // RenderPearl has no 3-D sampled texture. Preserve x + 64*y + 4096*z in a 512x512 R8 atlas.
+    private static final int ATLAS_WIDTH = 512;
+    private static GpuTexture texture;
+    private static GpuTextureView view;
 
     private static ResourceKey<Level> gridDimension;
     private static int originX, originY, originZ;
@@ -58,7 +57,7 @@ public final class VoxelShadowGrid {
     private static final LongArrayFIFOQueue DIRTY_QUEUE = new LongArrayFIFOQueue();
     private static final LongOpenHashSet DIRTY_SET = new LongOpenHashSet();
     private static final long[] DRAIN_SCRATCH = new long[MAX_DIRTY_UPDATES_PER_FRAME];
-    private static boolean rebuildRequested;
+    private static volatile boolean rebuildRequested;
 
     private VoxelShadowGrid() {
     }
@@ -78,7 +77,7 @@ public final class VoxelShadowGrid {
             clearLevel();
         }
 
-        Vec3 cameraPos = client.gameRenderer.getMainCamera().getPosition();
+        Vec3 cameraPos = client.gameRenderer.mainCamera().position();
         int cx = (int) Math.floor(cameraPos.x);
         int cy = (int) Math.floor(cameraPos.y);
         int cz = (int) Math.floor(cameraPos.z);
@@ -133,7 +132,7 @@ public final class VoxelShadowGrid {
     }
 
     public static void clearLevel() {
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
 
         gridDimension = null;
         if (gridBuffer != null) {
@@ -149,19 +148,16 @@ public final class VoxelShadowGrid {
         }
 
         clearDirty();
+        if (texture != null) clearTexture();
     }
 
     public static void close() {
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
+        if (view != null) view.close();
+        if (texture != null) texture.close();
+        view = null;
+        texture = null;
         clearLevel();
-        if (pboId != 0) {
-            glDeleteBuffers(pboId);
-            pboId = 0;
-        }
-        if (textureId != 0) {
-            glDeleteTextures(textureId);
-            textureId = 0;
-        }
     }
 
     private static void clearDirty() {
@@ -424,50 +420,35 @@ public final class VoxelShadowGrid {
     private static byte voxelOccupancy(ClientLevel level, BlockPos pos, BlockState state) {
         if (!state.canOcclude()) return 0;
         if (!state.getFluidState().isEmpty()) return 0;
-        return state.isSolidRender(level, pos) ? (byte) 0xFF : 0;
+        return state.isSolidRender() ? (byte) 0xFF : 0;
     }
 
     private static void uploadBuffer(ByteBuffer buffer) {
-        if (buffer == null || pboId == 0) {
-            return;
-        }
-
-        buffer.position(0);
-        buffer.limit(GRID_VOLUME);
-
-        int unpackAlignment = glGetInteger(GL_UNPACK_ALIGNMENT);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pboId);
-        glBufferData(GL_PIXEL_UNPACK_BUFFER, buffer, GL_STREAM_DRAW);
-
-        glBindTexture(GL_TEXTURE_3D, textureId);
-        glTexSubImage3D(GL_TEXTURE_3D, 0, 0, 0, 0, GRID_SIZE, GRID_SIZE, GRID_SIZE, GL_RED, GL_UNSIGNED_BYTE, 0L);
-        glBindTexture(GL_TEXTURE_3D, 0);
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, unpackAlignment);
+        if (buffer == null) return;
+        RenderSystem.getDevice().createCommandEncoder().writeToTexture(texture, buffer.slice(0, GRID_VOLUME),
+                0, 0, 0, 0, ATLAS_WIDTH, GRID_VOLUME / ATLAS_WIDTH);
     }
 
     private static void ensureTexture() {
-        if (textureId != 0) {
-            return;
+        if (texture != null) return;
+        var device = RenderSystem.getDevice();
+        texture = device.createTexture("Veil light occupancy", GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_DST,
+                GpuFormat.R8_UNORM, ATLAS_WIDTH, GRID_VOLUME / ATLAS_WIDTH, 1, 1);
+        try {
+            view = device.createTextureView(texture);
+            clearTexture();
+        } catch (RuntimeException e) {
+            if (view != null) view.close();
+            texture.close();
+            texture = null;
+            view = null;
+            throw e;
         }
-        textureId = glGenTextures();
-        glBindTexture(GL_TEXTURE_3D, textureId);
-        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-        ByteBuffer zeros = MemoryUtil.memCalloc(GRID_VOLUME);
-        glTexImage3D(GL_TEXTURE_3D, 0, GL_R8, GRID_SIZE, GRID_SIZE, GRID_SIZE, 0, GL_RED, GL_UNSIGNED_BYTE, zeros);
-        MemoryUtil.memFree(zeros);
-        glBindTexture(GL_TEXTURE_3D, 0);
+    }
 
-        pboId = glGenBuffers();
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pboId);
-        glBufferData(GL_PIXEL_UNPACK_BUFFER, GRID_VOLUME, GL_STREAM_DRAW);
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    private static void clearTexture() {
+        ByteBuffer zeros = MemoryUtil.memCalloc(GRID_VOLUME);
+        try { uploadBuffer(zeros); } finally { MemoryUtil.memFree(zeros); }
     }
 
     private static boolean hasOccludedLights() {
@@ -484,7 +465,8 @@ public final class VoxelShadowGrid {
         return uniformGridPos;
     }
 
-    public static int getTextureId() {
-        return textureId;
+    public static GpuTextureView getTextureView() {
+        ensureTexture();
+        return view;
     }
 }

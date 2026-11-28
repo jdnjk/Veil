@@ -1,23 +1,26 @@
 package foundry.veil.api.client.render.framebuffer;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
-import com.mojang.renderpearl.backend.opengl.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
-import foundry.veil.api.client.render.VeilRenderSystem;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.commands.RenderPassDescriptor;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import foundry.veil.api.client.render.texture.TextureFilter;
 import foundry.veil.impl.client.render.framebuffer.AdvancedFboImpl;
 import foundry.veil.impl.client.render.framebuffer.AdvancedFboMutableTextureAttachment;
-import foundry.veil.impl.client.render.framebuffer.DSAAdvancedFboImpl;
-import foundry.veil.impl.client.render.framebuffer.LegacyAdvancedFboImpl;
-import net.minecraft.client.Minecraft;
 import org.apache.commons.lang3.Validate;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Vector4fc;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.system.NativeResource;
 
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Optional;
+import java.util.OptionalDouble;
 
 import static org.lwjgl.opengl.GL11C.GL_DEPTH_COMPONENT;
 import static org.lwjgl.opengl.GL30C.*;
@@ -26,8 +29,8 @@ import static org.lwjgl.opengl.GL30C.*;
  * <p>A framebuffer that has more capabilities than the vanilla Minecraft {@link RenderTarget}.</p>
  * <p>In order to resize, {@link #free()} must be called and a new framebuffer should be created.
  * Multiple color buffers of different types and depth attachments can be added.</p>
- * <p>Draw buffers are set automatically, but the default can be retrieved with {@link #getDrawBuffers()}
- * to effectively reset it. The draw buffers are set once by default and must be reset back with {@link #resetDrawBuffers()} if modified.</p>
+ * <p>Fragment outputs initially map to every color attachment in order. {@link #getDrawBuffers()}
+ * returns the current mapping; {@link #resetDrawBuffers()} restores the default.</p>
  *
  * @author Ocelot
  * @see Builder
@@ -43,7 +46,7 @@ public interface AdvancedFbo extends NativeResource {
      * Clears the buffers in this framebuffer.
      */
     default void clear() {
-        this.clear(0.0F, 0.0F, 0.0F, 0.0F, 1.0F, this.getClearMask(), this.getDrawBuffers());
+        this.clear(0.0F, 0.0F, 0.0F, 0.0F, 0.0F, this.getClearMask(), this.getDrawBuffers());
     }
 
     /**
@@ -52,7 +55,7 @@ public interface AdvancedFbo extends NativeResource {
      * @param clearMask The buffers to clear
      */
     default void clear(int clearMask) {
-        this.clear(0.0F, 0.0F, 0.0F, 0.0F, 1.0F, clearMask, this.getDrawBuffers());
+        this.clear(0.0F, 0.0F, 0.0F, 0.0F, 0.0F, clearMask, this.getDrawBuffers());
     }
 
     /**
@@ -62,7 +65,7 @@ public interface AdvancedFbo extends NativeResource {
      * @param clearBuffers The color buffers to clear
      */
     default void clear(int clearMask, int... clearBuffers) {
-        this.clear(0.0F, 0.0F, 0.0F, 0.0F, 1.0F, clearMask, clearBuffers);
+        this.clear(0.0F, 0.0F, 0.0F, 0.0F, 0.0F, clearMask, clearBuffers);
     }
 
     /**
@@ -75,7 +78,7 @@ public interface AdvancedFbo extends NativeResource {
      * @param clearMask The buffers to clear
      */
     default void clear(float red, float green, float blue, float alpha, int clearMask) {
-        this.clear(red, green, blue, alpha, 1.0F, clearMask, this.getDrawBuffers());
+        this.clear(red, green, blue, alpha, 0.0F, clearMask, this.getDrawBuffers());
     }
 
     /**
@@ -89,7 +92,7 @@ public interface AdvancedFbo extends NativeResource {
      * @param clearBuffers The color buffers to clear
      */
     default void clear(float red, float green, float blue, float alpha, int clearMask, int... clearBuffers) {
-        this.clear(red, green, blue, alpha, 1.0F, clearMask, clearBuffers);
+        this.clear(red, green, blue, alpha, 0.0F, clearMask, clearBuffers);
     }
 
     /**
@@ -129,31 +132,35 @@ public interface AdvancedFbo extends NativeResource {
     /**
      * Sets the buffers to draw to.
      *
-     * @param buffers The texture units of the color buffers to enable
+     * @param buffers The attachment selectors in fragment output order (GL_COLOR_ATTACHMENT0 + index, or GL_NONE)
      */
     void drawBuffers(int... buffers);
 
     /**
      * Binds this framebuffer for read and draw requests.
      *
-     * @param setViewport Whether to set the viewport to fit the bounds of this framebuffer
+     * @param setViewport Legacy parameter; 26.3 sets viewport bounds when opening the render pass
      */
-    void bind(boolean setViewport);
+    default void bind(boolean setViewport) {
+        this.bindRead();
+        this.bindDraw(setViewport);
+    }
 
     /**
      * Binds this framebuffer for read requests.
      */
     default void bindRead() {
-        RenderSystem.assertOnRenderThreadOrInit();
-        GlStateManager._glBindFramebuffer(GL_READ_FRAMEBUFFER, this.getId());
+        FramebufferStack.setRead(this);
     }
 
     /**
      * Binds this framebuffer for draw requests.
      *
-     * @param setViewport Whether to set the viewport to fit the bounds of this framebuffer
+     * @param setViewport Legacy parameter; 26.3 sets viewport bounds when opening the render pass
      */
-    void bindDraw(boolean setViewport);
+    default void bindDraw(boolean setViewport) {
+        FramebufferStack.setDraw(this);
+    }
 
     /**
      * @return The main framebuffer
@@ -165,59 +172,109 @@ public interface AdvancedFbo extends NativeResource {
     /**
      * Binds the main Minecraft framebuffer for writing and reading.
      */
-    @SuppressWarnings("ConstantValue")
     static void unbind() {
-        RenderTarget mainTarget = Minecraft.getInstance().getMainRenderTarget();
-        if (mainTarget != null) {
-            mainTarget.bindWrite(true);
-            return;
-        }
-
-        VeilRenderSystem.renderThreadExecutor().execute(() -> GlStateManager._glBindFramebuffer(GL_FRAMEBUFFER, 0));
+        unbindRead();
+        unbindDraw();
     }
 
     /**
      * Binds the main Minecraft framebuffer for reading.
      */
     static void unbindRead() {
-        VeilRenderSystem.renderThreadExecutor().execute(() -> GlStateManager._glBindFramebuffer(GL_READ_FRAMEBUFFER, AdvancedFbo.getMainFramebuffer().getId()));
+        FramebufferStack.setRead(null);
     }
 
     /**
      * Binds the main Minecraft framebuffer for drawing.
      */
     static void unbindDraw() {
-        VeilRenderSystem.renderThreadExecutor().execute(() -> GlStateManager._glBindFramebuffer(GL_DRAW_FRAMEBUFFER, AdvancedFbo.getMainFramebuffer().getId()));
+        FramebufferStack.setDraw(null);
     }
 
-//    /**
-//     * Draws this framebuffer to the screen.
-//     */
-//    default void draw() {
-//        RenderSystem.assertOnRenderThread();
-//        Window window = Minecraft.getInstance().getWindow();
-//        this.bindRead();
-//        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-//        glReadBuffer(GL_BACK);
-//        glBlitFramebuffer(0, 0,
-//                this.getWidth(), this.getHeight(),
-//                0, 0,
-//                window.getWidth(), window.getHeight(),
-//                GL_COLOR_BUFFER_BIT, GL_LINEAR);
-//        glDrawBuffer(GL_FRONT);
-//        AdvancedFbo.unbind();
-//    }
+    /**
+     * Creates a render pass that draws into this framebuffer without clearing anything.
+     *
+     * @param label The debug label of the pass
+     * @return A new render pass writing to every attachment selected by {@link #getDrawBuffers()}
+     */
+    default RenderPass createRenderPass(String label) {
+        return this.createRenderPass(label, null, null);
+    }
 
     /**
-     * Resolves this framebuffer to the framebuffer with the specified id as the target.
+     * Creates a render pass that draws into this framebuffer.
      *
-     * @param id        The id of the framebuffer to copy into
-     * @param width     The width of the framebuffer being copied into
-     * @param height    The height of the framebuffer being copied into
-     * @param mask      The buffers to copy into the provided framebuffer
-     * @param filtering The filter to use if this framebuffer and the provided framebuffer are different sizes
+     * @param label      The debug label of the pass
+     * @param clearColor The color to clear the color attachments with or <code>null</code> to keep their contents
+     * @param clearDepth The depth to clear the depth attachment with or <code>null</code> to keep its contents
+     * @return A new render pass writing to every attachment selected by {@link #getDrawBuffers()}
      */
-    void resolveToFbo(int id, int width, int height, int mask, int filtering);
+    default RenderPass createRenderPass(String label, @Nullable Vector4fc clearColor, @Nullable Double clearDepth) {
+        RenderSystem.assertOnRenderThread();
+
+        RenderPassDescriptor.Builder builder = RenderPassDescriptor.builder(() -> label);
+        // Slot N in the descriptor is fragment output location N. Do not sort or compact it.
+        var views = this.drawViews();
+        if (!views.isEmpty() && views.getFirst() == null) {
+            throw new IllegalStateException("RenderPearl 26.3 requires color slot zero to be populated (or no color slots for a depth-only pass)");
+        }
+        for (GpuTextureView view : views) {
+            if (view == null) {
+                builder.withUnusedColorAttachment();
+            } else {
+                builder.withColorAttachment(view, Optional.ofNullable(clearColor));
+            }
+        }
+
+        GpuTextureView depth = this.hasDepthAttachment() ? this.getDepthAttachment().getRenderView() : null;
+        if (depth != null) {
+            builder.withDepthAttachment(depth, clearDepth != null ? OptionalDouble.of(clearDepth) : OptionalDouble.empty());
+        }
+
+        builder.withRenderArea(new RenderPass.RenderArea(0, 0, this.getWidth(), this.getHeight()));
+        return RenderSystem.getDevice().createCommandEncoder().createRenderPass(builder.build());
+    }
+
+    private List<GpuTextureView> drawViews() {
+        return java.util.Arrays.stream(this.getDrawBuffers()).mapToObj(buffer -> buffer == GL_NONE ? null : this.getColorAttachment(buffer - GL_COLOR_ATTACHMENT0).getRenderView()).toList();
+    }
+
+    /**
+     * Pipeline color formats in fragment output order, including null slots for unused outputs.
+     */
+    default List<GpuFormat> getColorFormats() {
+        return this.drawViews().stream().map(view -> view != null ? view.texture().getFormat() : null).toList();
+    }
+
+    /**
+     * Retrieves the texture view for the specified color attachment.
+     *
+     * @param attachment The attachment to get
+     * @return The view to draw into or sample from, or <code>null</code> if the attachment is not a texture
+     */
+    @Contract(pure = true)
+    @Nullable GpuTextureView getColorTextureView(int attachment);
+
+    /**
+     * Retrieves the texture for the specified color attachment.
+     *
+     * @param attachment The attachment to get
+     * @return The texture or <code>null</code> if the attachment has not been created
+     */
+    @Contract(pure = true)
+    @Nullable GpuTexture getColorTexture(int attachment);
+
+    /**
+     * @return The texture view of the depth attachment or <code>null</code> if there is none
+     */
+    @Contract(pure = true)
+    @Nullable GpuTextureView getDepthTextureView();
+
+    /**
+     * @return The depth texture or <code>null</code> if there is none
+     */
+    @Contract(pure = true)
+    @Nullable GpuTexture getDepthTexture();
 
     /**
      * Resolves this framebuffer to the provided advanced framebuffer as the target.
@@ -277,12 +334,6 @@ public interface AdvancedFbo extends NativeResource {
     }
 
     /**
-     * @return The id of this framebuffer or -1 if it has been deleted
-     */
-    @Contract(pure = true)
-    int getId();
-
-    /**
      * @return The width of this framebuffer
      */
     @Contract(pure = true)
@@ -301,13 +352,13 @@ public interface AdvancedFbo extends NativeResource {
     int getColorAttachments();
 
     /**
-     * @return The mak used while clearing the buffer
+     * @return The mask used while clearing the buffer
      */
     @Contract(pure = true)
     int getClearMask();
 
     /**
-     * @return The names of the default draw buffer state
+     * @return The attachment selectors in current fragment output order
      */
     @Contract(pure = true)
     int[] getDrawBuffers();
@@ -399,12 +450,12 @@ public interface AdvancedFbo extends NativeResource {
      * use {@link #isMutableColorTextureAttachment(int)} before calling this.
      *
      * @param attachment The attachment to modify
-     * @param textureId  The id of the texture to draw into
+     * @param view       The texture view to draw into
      * @throws IllegalArgumentException If there is no attachment in the specified attachment
      *                                  slot, or it is not an {@link AdvancedFboMutableTextureAttachment}
      */
-    default void setColorAttachmentTexture(int attachment, int textureId) {
-        this.setColorAttachmentTexture(attachment, textureId, -1);
+    default void setColorAttachmentTexture(int attachment, @Nullable GpuTextureView view) {
+        this.setColorAttachmentTexture(attachment, view, -1);
     }
 
     /**
@@ -413,17 +464,16 @@ public interface AdvancedFbo extends NativeResource {
      * use {@link #isMutableColorTextureAttachment(int)} before calling this.</p>
      *
      * @param attachment The attachment to modify
-     * @param textureId  The id of the texture to draw into
+     * @param view       The texture view to draw into
      * @param layer      The texture layer to attach. For cubemaps this is the attachment face
      * @throws IllegalArgumentException If there is no attachment in the specified attachment
      *                                  slot, or it is not an {@link AdvancedFboMutableTextureAttachment}
      */
-    default void setColorAttachmentTexture(int attachment, int textureId, int layer) {
+    default void setColorAttachmentTexture(int attachment, @Nullable GpuTextureView view, int layer) {
         AdvancedFboAttachment advancedFboAttachment = this.getColorAttachment(attachment);
         Validate.isTrue(this.isMutableColorTextureAttachment(attachment), "Color attachment " + attachment + " must be a mutable texture attachment to modify texture information.");
         AdvancedFboMutableTextureAttachment mutableTextureAttachment = (AdvancedFboMutableTextureAttachment) advancedFboAttachment;
-        mutableTextureAttachment.setTexture(textureId, layer);
-        mutableTextureAttachment.attach(this, attachment);
+        mutableTextureAttachment.setTexture(view, layer);
     }
 
     /**
@@ -495,12 +545,12 @@ public interface AdvancedFbo extends NativeResource {
      * If the attachment is not known to be an {@link AdvancedFboMutableTextureAttachment},
      * use {@link #isMutableColorTextureAttachment(int)} before calling this.
      *
-     * @param textureId The id of the texture to draw into
+     * @param view The texture view to draw into
      * @throws IllegalArgumentException If there is no attachment in the specified attachment
      *                                  slot, or it is not an {@link AdvancedFboMutableTextureAttachment}
      */
-    default void setDepthAttachmentTexture(int textureId) {
-        this.setDepthAttachmentTexture(textureId, -1);
+    default void setDepthAttachmentTexture(@Nullable GpuTextureView view) {
+        this.setDepthAttachmentTexture(view, -1);
     }
 
     /**
@@ -508,17 +558,16 @@ public interface AdvancedFbo extends NativeResource {
      * If the attachment is not known to be an {@link AdvancedFboMutableTextureAttachment},
      * use {@link #isMutableColorTextureAttachment(int)} before calling this.</p>
      *
-     * @param textureId The id of the texture to draw into
-     * @param layer     The texture layer to attach. For cubemaps this is the attachment face
+     * @param view  The texture view to draw into
+     * @param layer The texture layer to attach. For cubemaps this is the attachment face
      * @throws IllegalArgumentException If there is no attachment in the specified attachment
      *                                  slot, or it is not an {@link AdvancedFboMutableTextureAttachment}
      */
-    default void setDepthAttachmentTexture(int textureId, int layer) {
+    default void setDepthAttachmentTexture(@Nullable GpuTextureView view, int layer) {
         AdvancedFboAttachment advancedFboAttachment = this.getDepthAttachment();
         Validate.isTrue(this.isDepthMutableTextureAttachment(), "Depth attachment must be a mutable texture attachment to modify texture information.");
         AdvancedFboMutableTextureAttachment mutableTextureAttachment = (AdvancedFboMutableTextureAttachment) advancedFboAttachment;
-        mutableTextureAttachment.setTexture(textureId, layer);
-        mutableTextureAttachment.attach(this, 0);
+        mutableTextureAttachment.setTexture(view, layer);
     }
 
     /**
@@ -647,7 +696,7 @@ public interface AdvancedFbo extends NativeResource {
         }
 
         private void validateColorSize() {
-            Validate.inclusiveBetween(0, VeilRenderSystem.maxColorAttachments(), this.colorAttachments.size());
+            Validate.inclusiveBetween(0, RenderSystem.getDevice().getDeviceInfo().limits().maxColorAttachments(), this.colorAttachments.size());
         }
 
         private void validateSamples() {
@@ -706,10 +755,12 @@ public interface AdvancedFbo extends NativeResource {
          */
         public Builder addAttachments(RenderTarget parent) {
             this.reset();
-            this.addColorTextureBuffer(parent.width, parent.height);
-            if (parent.useDepth) {
+            if (parent.getColorTexture() != null) {
+                this.setFormat(FramebufferAttachmentDefinition.Format.fromGpuFormat(parent.getColorTexture().getFormat())).addColorTextureBuffer(parent.width, parent.height);
+            }
+            if (parent.getDepthTexture() != null) {
                 Validate.isTrue(this.depthAttachment == null, "Only one depth attachment can be applied to an FBO.");
-                this.setDepthRenderBuffer(parent.width, parent.height);
+                this.setFormat(FramebufferAttachmentDefinition.Format.fromGpuFormat(parent.getDepthTexture().getFormat())).setDepthTextureBuffer(parent.width, parent.height);
             }
             return this;
         }
@@ -891,22 +942,22 @@ public interface AdvancedFbo extends NativeResource {
         /**
          * Adds the specified texture as a texture attachment.
          *
-         * @param textureId The id of the texture to add
+         * @param view The texture view to add
          */
-        public Builder addColorTextureWrapper(int textureId) {
-            return this.addColorTextureWrapper(textureId, -1);
+        public Builder addColorTextureWrapper(GpuTextureView view) {
+            return this.addColorTextureWrapper(view, -1);
         }
 
         /**
          * Adds the specified texture as a texture attachment.
          *
-         * @param textureId The id of the texture to add
-         * @param layer     The layer of the texture to use
+         * @param view  The texture view to add
+         * @param layer The layer of the texture to use
          */
-        public Builder addColorTextureWrapper(int textureId, int layer) {
+        public Builder addColorTextureWrapper(GpuTextureView view, int layer) {
             return this.addColorBuffer(new AdvancedFboMutableTextureAttachment(
                     GL_COLOR_ATTACHMENT0,
-                    textureId,
+                    view,
                     layer,
                     this.name));
         }
@@ -978,22 +1029,22 @@ public interface AdvancedFbo extends NativeResource {
         /**
          * Adds the specified texture as a texture attachment.
          *
-         * @param textureId The id of the texture to add
+         * @param view The texture view to add
          */
-        public Builder setDepthTextureWrapper(int textureId) {
-            return this.setDepthTextureWrapper(textureId, -1);
+        public Builder setDepthTextureWrapper(GpuTextureView view) {
+            return this.setDepthTextureWrapper(view, -1);
         }
 
         /**
          * Adds the specified texture as a texture attachment.
          *
-         * @param textureId The id of the texture to add
-         * @param layer     The layer of the texture to use
+         * @param view  The texture view to add
+         * @param layer The layer of the texture to use
          */
-        public Builder setDepthTextureWrapper(int textureId, int layer) {
+        public Builder setDepthTextureWrapper(GpuTextureView view, int layer) {
             return this.setDepthBuffer(new AdvancedFboMutableTextureAttachment(
                     GL_DEPTH_ATTACHMENT,
-                    textureId,
+                    view,
                     layer,
                     this.name));
         }
@@ -1001,13 +1052,12 @@ public interface AdvancedFbo extends NativeResource {
         /**
          * Adds the specified depth-stencil texture as a depth-stencil texture attachment.
          *
-         * @param textureId The id of the texture to add. It must have a depth-stencil internal format
+         * @param view The texture view to add. It must have a depth-stencil internal format
          */
-        public Builder setDepthStencilTextureWrapper(int textureId) {
+        public Builder setDepthStencilTextureWrapper(GpuTextureView view) {
             return this.setDepthBuffer(new AdvancedFboMutableTextureAttachment(
                     GL_DEPTH_STENCIL_ATTACHMENT,
-                    GL_DEPTH_STENCIL,
-                    textureId,
+                    view,
                     -1,
                     this.name));
         }
@@ -1032,7 +1082,7 @@ public interface AdvancedFbo extends NativeResource {
             return this.setDepthBuffer(new AdvancedFboTextureAttachment(
                     this.format == GL_DEPTH_STENCIL ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT,
                     this.internalFormat,
-                    GL_DEPTH_COMPONENT,
+                    this.format,
                     width,
                     height,
                     this.levels,
@@ -1083,16 +1133,14 @@ public interface AdvancedFbo extends NativeResource {
          * @return A new {@link AdvancedFbo} with the specified builder properties.
          */
         public AdvancedFbo build(boolean create) {
-            if (this.colorAttachments.isEmpty()) {
-                throw new IllegalArgumentException("Framebuffer needs at least one color attachment to be complete.");
+            if (this.colorAttachments.isEmpty() && this.depthAttachment == null) {
+                throw new IllegalArgumentException("Framebuffer needs at least one attachment to be complete.");
             }
             if (this.width <= 0 || this.height <= 0) {
                 throw new IllegalArgumentException("Framebuffer needs a positive area to be complete. (Was " + this.width + "x" + this.height + ")");
             }
             this.validateSamples();
-            AdvancedFbo framebuffer = VeilRenderSystem.directStateAccessSupported() ?
-                    new DSAAdvancedFboImpl(this.width, this.height, this.colorAttachments.toArray(AdvancedFboAttachment[]::new), this.depthAttachment, this.debugLabel) :
-                    new LegacyAdvancedFboImpl(this.width, this.height, this.colorAttachments.toArray(AdvancedFboAttachment[]::new), this.depthAttachment, this.debugLabel);
+            AdvancedFbo framebuffer = new AdvancedFboImpl(this.width, this.height, this.colorAttachments.toArray(AdvancedFboAttachment[]::new), this.depthAttachment, this.debugLabel);
             if (create) {
                 framebuffer.create();
             }

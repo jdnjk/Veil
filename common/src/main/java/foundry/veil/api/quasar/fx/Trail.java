@@ -197,7 +197,7 @@ public class Trail {
             Vector3f topOffset = new Vector3f(0, (width / 2f), 0);
             Vector3f bottomOffset = new Vector3f(0, -(width / 2f), 0);
             if (this.billboard) {
-                Vec3 a = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition().subtract(lerpedPoints.get(i)).normalize();
+                Vec3 a = Minecraft.getInstance().gameRenderer.mainCamera().position().subtract(lerpedPoints.get(i)).normalize();
                 Vector3f cameraDirection = new Vector3f((float) a.x, (float) a.y, (float) a.z);
                 Vec3 b = lerpedPoints.get(Math.min(i + this.frequency, lerpedPoints.size() - 1)).subtract(lerpedPoints.get(i)).normalize();
                 Vector3f dirToNextPoint = new Vector3f((float) b.x(), (float) b.y(), (float) b.z());

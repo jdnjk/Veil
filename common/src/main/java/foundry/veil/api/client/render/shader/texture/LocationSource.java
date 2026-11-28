@@ -1,5 +1,7 @@
 package foundry.veil.api.client.render.shader.texture;
 
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import foundry.veil.api.client.render.texture.TextureFilter;
@@ -23,13 +25,13 @@ public record LocationSource(Identifier location, @Nullable TextureFilter filter
     ).apply(instance, (location, filter) -> new LocationSource(location, filter.orElse(null))));
 
     @Override
-    public int getId(Context context) {
+    public @Nullable GpuTextureView getTextureView(Context context) {
         return context.getTexture(this.location);
     }
 
     @Override
-    public int getTarget(Context context) {
-        return context.getTextureTarget(this.location);
+    public GpuSampler getSampler(Context context) {
+        return context.getSampler(this.location);
     }
 
     @Override

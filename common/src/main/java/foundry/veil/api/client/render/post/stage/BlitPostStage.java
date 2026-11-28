@@ -1,6 +1,7 @@
 package foundry.veil.api.client.render.post.stage;
 
-import com.mojang.renderpearl.api.vertex.VertexFormat;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.MapCodec;
@@ -8,6 +9,7 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import foundry.veil.Veil;
 import foundry.veil.api.client.registry.PostPipelineStageRegistry;
 import foundry.veil.api.client.render.VeilRenderSystem;
+import foundry.veil.api.client.render.framebuffer.AdvancedFbo;
 import foundry.veil.api.client.render.framebuffer.FramebufferManager;
 import foundry.veil.api.client.render.framebuffer.VeilFramebuffers;
 import foundry.veil.api.client.render.post.PostPipeline;
@@ -16,6 +18,7 @@ import foundry.veil.api.client.render.shader.program.ShaderProgram;
 import foundry.veil.api.client.render.shader.uniform.ShaderUniformAccess;
 import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Vector4f;
 
 import java.util.Collections;
 import java.util.Map;
@@ -72,16 +75,25 @@ public class BlitPostStage extends FramebufferPostStage {
             return;
         }
 
-        shader.bind();
-        context.applySamplers(shader);
-        this.setupFramebuffer(context, shader);
-        shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLE_STRIP);
-        shader.bindSamplers(context, 0);
-        for (Map.Entry<String, UniformValue> entry : this.uniforms.entrySet()) {
-            entry.getValue().apply(shader.getUniform(entry.getKey()));
+        shader.clearSamplers();
+        try {
+            context.applySamplers(shader);
+            AdvancedFbo out = this.setupFramebuffer(context, shader);
+            shader.setDefaultUniforms(PrimitiveTopology.TRIANGLES);
+            for (Map.Entry<String, UniformValue> entry : this.uniforms.entrySet()) {
+                var uniform = shader.getUniform(entry.getKey());
+                if (uniform != null) entry.getValue().apply(uniform);
+            }
+            shader.prepareDraw(context, out.getColorFormats(), context.colorWriteMask(), out.hasDepthAttachment() ? context.depthState() : null);
+            try (RenderPass pass = out.createRenderPass("Veil post: " + this.shader,
+                    this.clearOut() ? new Vector4f() : null,
+                    this.clearOut() && out.hasDepthAttachment() ? 0.0 : null)) {
+                shader.bind(pass);
+                pass.draw(3, 1, 0, 0);
+            }
+        } finally {
+            shader.clearSamplers();
         }
-        VeilRenderSystem.drawScreenQuad();
-        context.clearSamplers(shader);
     }
 
     @Override
@@ -104,7 +116,7 @@ public class BlitPostStage extends FramebufferPostStage {
     @Override
     public ShaderUniformAccess getUniformSafe(CharSequence name) {
         ShaderProgram shader = this.getShader();
-        return shader != null ? shader.getUniform(name) : ShaderUniformAccess.EMPTY;
+        return shader != null ? shader.getUniformSafe(name) : ShaderUniformAccess.EMPTY;
     }
 
     @Override

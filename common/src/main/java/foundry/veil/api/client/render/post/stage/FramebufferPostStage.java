@@ -33,22 +33,18 @@ public abstract class FramebufferPostStage implements PostPipeline {
     }
 
     /**
-     * Applies the input framebuffer textures and binds the output framebuffer.
+     * Applies input framebuffer textures and returns the output framebuffer.
      *
      * @param context The context for post-processing
      * @param shader  The shader to set input samplers to
+     * @return The output framebuffer
      */
-    protected void setupFramebuffer(Context context, ShaderProgram shader) {
+    protected AdvancedFbo setupFramebuffer(Context context, ShaderProgram shader) {
         AdvancedFbo in = this.in != null ? context.getFramebuffer(this.in) : null;
         AdvancedFbo out = context.getFramebufferOrDraw(this.out);
 
         if (in != null) {
             shader.setFramebufferSamplers(in);
-        }
-
-        out.bind(true);
-        if (this.clear) {
-            out.clear();
         }
 
         ShaderUniform inSize = shader.getUniform("InSize");
@@ -64,6 +60,7 @@ public abstract class FramebufferPostStage implements PostPipeline {
         if (outSize != null) {
             outSize.setVector(out.getWidth(), out.getHeight());
         }
+        return out;
     }
 
     /**

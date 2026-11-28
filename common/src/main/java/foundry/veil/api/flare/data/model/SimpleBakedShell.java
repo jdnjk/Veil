@@ -1,14 +1,13 @@
 package foundry.veil.api.flare.data.model;
 
 import com.mojang.blaze3d.vertex.BufferBuilder;
-import com.mojang.blaze3d.vertex.DefaultVertexFormat;
-import com.mojang.blaze3d.vertex.Tesselator;
-import com.mojang.renderpearl.api.vertex.VertexFormat;
+import com.mojang.blaze3d.vertex.ByteBufferBuilder;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import foundry.veil.api.client.render.vertex.VeilVertexFormat;
 import foundry.veil.api.client.render.vertex.VertexArray;
 import foundry.veil.api.flare.model.BakedShell;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -20,7 +19,7 @@ public class SimpleBakedShell implements BakedShell {
     private VertexArray vertexArray;
 
     public SimpleBakedShell(List<FlareBakedQuad> faces) {
-        this.faces = Collections.unmodifiableList(faces);
+        this.faces = List.copyOf(faces);
     }
 
     @Override
@@ -31,14 +30,22 @@ public class SimpleBakedShell implements BakedShell {
     @Override
     public VertexArray getVertexArray() {
         if (this.vertexArray == null) {
-            BufferBuilder builder = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
-
-            for (FlareBakedQuad quad : this.faces) {
-                quad.putBakedQuadInto(builder);
+            VertexArray mesh = VertexArray.create();
+            try {
+                if (!this.faces.isEmpty()) {
+                    var format = VeilVertexFormat.FLARE_SHELL;
+                    int size = Math.multiplyExact(this.faces.size(), 4 * format.getVertexSize());
+                    try (var storage = ByteBufferBuilder.exactlySized(size)) {
+                        var builder = new BufferBuilder(storage, PrimitiveTopology.QUADS, format);
+                        for (FlareBakedQuad quad : this.faces) quad.putBakedQuadInto(builder);
+                        mesh.upload(builder.buildOrThrow(), VertexArray.DrawUsage.STATIC);
+                    }
+                }
+                this.vertexArray = mesh;
+            } catch (RuntimeException | Error e) {
+                mesh.free();
+                throw e;
             }
-
-            this.vertexArray = VertexArray.create();
-            this.vertexArray.upload(builder.buildOrThrow(), VertexArray.DrawUsage.STATIC);
         }
         return this.vertexArray;
     }

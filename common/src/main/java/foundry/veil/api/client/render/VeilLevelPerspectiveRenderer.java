@@ -20,6 +20,7 @@ import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.util.profiling.Profiler;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.HitResult;
@@ -100,7 +101,7 @@ public final class VeilLevelPerspectiveRenderer {
         final LevelRendererAccessor levelRendererAccessor = (LevelRendererAccessor) levelRenderer;
         final Window window = minecraft.getWindow();
         final GameRendererAccessor accessor = (GameRendererAccessor) gameRenderer;
-        final RenderTargetExtension renderTargetExtension = (RenderTargetExtension) minecraft.getMainRenderTarget();
+        final RenderTargetExtension renderTargetExtension = (RenderTargetExtension) minecraft.gameRenderer.mainRenderTarget();
         final PoseStack poseStack = new PoseStack();
 
         CAMERA.setup(cameraPosition, cameraEntity, minecraft.level, cameraOrientation, renderDistance);
@@ -169,7 +170,7 @@ public final class VeilLevelPerspectiveRenderer {
 
             // Draw lights
             if (drawLights) {
-                ProfilerFiller profiler = Minecraft.getInstance().getProfiler();
+                ProfilerFiller profiler = Profiler.get();
                 if (VeilRenderSystem.drawLights(profiler, VeilRenderSystem.getCullingFrustum(), true)) {
                     VeilRenderSystem.compositeLights(profiler);
                 } else {
@@ -215,7 +216,7 @@ public final class VeilLevelPerspectiveRenderer {
             accessor.setRenderDistance(backupRenderDistance);
 
             // Reset the renderers to what they used to be
-            Camera mainCamera = gameRenderer.getMainCamera();
+            Camera mainCamera = gameRenderer.mainCamera();
             minecraft.getBlockEntityRenderDispatcher().prepare(minecraft.level, mainCamera, minecraft.hitResult);
             minecraft.getEntityRenderDispatcher().prepare(minecraft.level, mainCamera, minecraft.crosshairPickEntity);
         }

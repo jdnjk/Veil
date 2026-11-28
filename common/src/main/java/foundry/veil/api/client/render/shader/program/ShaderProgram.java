@@ -1,34 +1,33 @@
 package foundry.veil.api.client.render.shader.program;
 
-import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.renderpearl.backend.opengl.GlStateManager;
-import com.mojang.renderpearl.backend.opengl.Uniform;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.pipeline.DepthStencilState;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
-import foundry.veil.api.client.render.VeilRenderBridge;
 import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.api.client.render.shader.ShaderFeature;
-import foundry.veil.api.client.render.shader.ShaderManager;
 import foundry.veil.api.client.render.shader.compiler.CompiledShader;
+import foundry.veil.api.client.render.shader.texture.ShaderTextureSource;
 import foundry.veil.api.client.render.shader.uniform.ShaderUniform;
-import foundry.veil.impl.client.render.shader.program.ShaderProgramImpl;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
-import net.minecraft.client.renderer.EffectInstance;
-import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4fc;
 import org.lwjgl.system.NativeResource;
 
+import java.util.List;
 import java.util.Set;
 
-import static org.lwjgl.opengl.GL20C.GL_VERTEX_SHADER;
-import static org.lwjgl.opengl.GL31C.GL_INVALID_INDEX;
-import static org.lwjgl.opengl.GL31C.glUniformBlockBinding;
-import static org.lwjgl.opengl.GL41C.*;
+import static org.lwjgl.opengl.GL20C.*;
+import static org.lwjgl.opengl.GL32C.GL_GEOMETRY_SHADER;
+import static org.lwjgl.opengl.GL40C.GL_TESS_CONTROL_SHADER;
+import static org.lwjgl.opengl.GL40C.GL_TESS_EVALUATION_SHADER;
 import static org.lwjgl.opengl.GL43C.GL_COMPUTE_SHADER;
-import static org.lwjgl.opengl.GL43C.glShaderStorageBlockBinding;
 
 /**
  * Represents a usable shader program with shaders attached.
@@ -38,52 +37,55 @@ import static org.lwjgl.opengl.GL43C.glShaderStorageBlockBinding;
 @ApiStatus.NonExtendable
 public interface ShaderProgram extends NativeResource, UniformAccess, TextureUniformAccess {
 
-    /**
-     * Binds this program for use.
-     */
-    default void bind() {
-        int program = this.getProgram();
-        if (ShaderInstance.lastProgramId != program) {
-            ShaderInstance.lastProgramId = program;
-            GlStateManager._glUseProgram(program);
-        }
-        EffectInstance.lastProgramId = -1;
+    /** The pipeline selected by the last prepareDraw; owned by this program, not the vanilla cache. */
+    RenderPipeline getPipeline();
+
+    /** Takes a snapshot of descriptor resources before opening the pass. */
+    default void prepareDraw() {
+        this.prepareDraw(ShaderTextureSource.GLOBAL_CONTEXT);
     }
 
-    /**
-     * Unbinds the currently bound shader program.
-     */
-    static void unbind() {
-        VeilRenderSystem.clearShaderBlocks();
-        GlStateManager._glUseProgram(0);
-        ShaderInstance.lastProgramId = -1;
-        EffectInstance.lastProgramId = -1;
-        VeilRenderSystem.unbindSamplers(0, VeilRenderSystem.maxCombinedTextureUnits());
-        ShaderProgramImpl.restoreBlendState();
+    default void prepareDraw(@Nullable ShaderTextureSource.Context context) {
+        this.prepareDraw(context, List.of(GpuFormat.RGBA8_UNORM));
     }
 
-    /**
-     * Sets the default uniforms in this shader.
-     *
-     * @param mode The expected draw mode
-     */
+    /** Color formats must match the render pass attachments in slot order (null denotes an unused slot). */
+    void prepareDraw(@Nullable ShaderTextureSource.Context context, List<GpuFormat> colorFormats);
+
+    void prepareDraw(@Nullable ShaderTextureSource.Context context, List<GpuFormat> colorFormats, int writeMask, @Nullable DepthStencilState depthState);
+
+    /** Explicit draw state for custom vertex layouts, instancing, depth testing and culling. */
+    void prepareDraw(@Nullable ShaderTextureSource.Context context, List<GpuFormat> colorFormats,
+                     PrimitiveTopology topology, List<VertexFormat> bindings, @Nullable DepthStencilState depth, boolean cull);
+
+    /** Takes the per-target blend/mask, depth test, culling and polygon mode from an existing render state. */
+    void prepareDraw(@Nullable ShaderTextureSource.Context context, List<GpuFormat> colorFormats,
+                     PrimitiveTopology topology, List<VertexFormat> bindings, RenderPipeline renderState);
+
+    /** Binds the prepared pipeline and resources into this pass. */
+    void bind(RenderPass pass);
+
+    /** Takes the prepared resources for deferred execution during this frame, before the program is reloaded or freed. */
+    PreparedDraw takePreparedDraw();
+
+    @FunctionalInterface
+    interface PreparedDraw {
+        void bind(RenderPass pass);
+    }
+
     default void setDefaultUniforms(PrimitiveTopology mode) {
-        this.setDefaultUniforms(mode, RenderSystem.getModelViewMatrix(), RenderSystem.getProjectionMatrix());
+        this.setDefaultUniforms(mode, RenderSystem.getModelViewMatrixCopy(), VeilRenderSystem.renderer().getCameraMatrices().getProjectionMatrix());
     }
 
-    /**
-     * Sets the default uniforms in this shader.
-     *
-     * @param mode             The expected draw mode
-     * @param modelViewMatrix  The view matrix transform
-     * @param projectionMatrix The projection matrix transform
-     */
     void setDefaultUniforms(PrimitiveTopology mode, Matrix4fc modelViewMatrix, Matrix4fc projectionMatrix);
 
-    /**
-     * @return The OpenGL id of this program
-     */
-    int getProgram();
+    /** Assign a borrowed buffer slice to a named uniform block. */
+    void setUniformBlock(CharSequence name, @Nullable GpuBufferSlice slice);
+
+    ShaderUniformCache getUniformCache();
+
+    /** True if setTexture supplied a sampler override (not a definition/resource default). */
+    boolean hasTextureOverride(CharSequence name);
 
     /**
      * @return The active buffers in the compiled program
@@ -92,23 +94,7 @@ public interface ShaderProgram extends NativeResource, UniformAccess, TextureUni
     int getActiveDynamicBuffers();
 
     @Override
-    ShaderUniform getUniform(CharSequence name);
-
-    @Override
-    default void setUniformBlock(CharSequence name, int binding) {
-        int index = this.getUniformBlock(name);
-        if (index != GL_INVALID_INDEX) {
-            glUniformBlockBinding(this.getProgram(), index, binding);
-        }
-    }
-
-    @Override
-    default void setStorageBlock(CharSequence name, int binding) {
-        int index = this.getStorageBlock(name);
-        if (index != GL_INVALID_INDEX) {
-            glShaderStorageBlockBinding(this.getProgram(), index, binding);
-        }
-    }
+    @Nullable ShaderUniform getUniform(CharSequence name);
 
     /**
      * @return The definition used to compile the latest version of this shader
@@ -193,7 +179,7 @@ public interface ShaderProgram extends NativeResource, UniformAccess, TextureUni
      * @return Whether this program has the fragment stage
      */
     default boolean hasFragment() {
-        return this.getShaders().containsKey(GL_VERTEX_SHADER);
+        return this.getShaders().containsKey(GL_FRAGMENT_SHADER);
     }
 
     /**
@@ -233,20 +219,4 @@ public interface ShaderProgram extends NativeResource, UniformAccess, TextureUni
      */
     Identifier getName();
 
-    /**
-     * <p>Wraps this shader with a vanilla Minecraft shader instance wrapper. There are a few special properties about the shader wrapper.</p>
-     * <ul>
-     *     <li>The shader instance cannot be used to free the shader program. {@link ShaderProgram#free()} must be called separately.
-     *     If the shader is loaded through {@link ShaderManager} then there is no need to free the shader.</li>
-     *     <li>Calling {@link Uniform#upload()} will do nothing since the values are uploaded when the appropriate methods are called</li>
-     *     <li>Uniforms are lazily wrapped and will not crash when the wrong method is called.</li>
-     *     <li>{@link Uniform#set(int, float)} is not supported and will throw an {@link UnsupportedOperationException}.</li>
-     *     <li>{@link Uniform#set(float[])} only works for 1, 2, 3, and 4 float elements. Any other size will throw an {@link UnsupportedOperationException}.</li>
-     * </ul>
-     *
-     * @return A lazily loaded shader instance wrapper for this program
-     * @deprecated Use {@link VeilRenderBridge#toShaderInstance(ShaderProgram)}
-     */
-    @Deprecated
-    ShaderInstance toShaderInstance();
 }

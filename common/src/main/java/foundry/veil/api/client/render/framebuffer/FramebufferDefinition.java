@@ -4,7 +4,7 @@ import com.mojang.datafixers.util.Either;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
-import foundry.veil.api.client.render.VeilRenderSystem;
+import com.mojang.blaze3d.systems.RenderSystem;
 import foundry.veil.api.client.render.texture.TextureFilter;
 import foundry.veil.api.molang.MolangExpressionCodec;
 import foundry.veil.api.molang.VeilMolang;
@@ -171,8 +171,8 @@ public record FramebufferDefinition(MolangExpression width,
     public AdvancedFbo.Builder createBuilder(MolangEnvironment environment) {
         int width = (int) environment.safeResolve(this.width);
         int height = (int) environment.safeResolve(this.height);
-        int maxWidth = VeilRenderSystem.maxFramebufferWidth();
-        int maxHeight = VeilRenderSystem.maxFramebufferHeight();
+        int maxWidth = RenderSystem.getDevice().getDeviceInfo().limits().maxTextureSize();
+        int maxHeight = maxWidth;
         Validate.inclusiveBetween(1, maxWidth, width, "width must be between 1 and " + maxWidth);
         Validate.inclusiveBetween(1, maxHeight, height, "height must be between 1 and " + maxHeight);
         AdvancedFbo.Builder builder = AdvancedFbo.withSize(width, height);

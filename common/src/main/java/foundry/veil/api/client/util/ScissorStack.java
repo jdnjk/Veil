@@ -24,7 +24,7 @@ public final class ScissorStack {
     }
 
     private void apply(ScreenRectangle rectangle) {
-        RenderSystem.enableScissor(
+        RenderSystem.enableScissorForRenderTypeDraws(
                 rectangle.left(),
                 Minecraft.getInstance().getWindow().getHeight() - rectangle.bottom(),
                 rectangle.width(),
@@ -79,7 +79,7 @@ public final class ScissorStack {
     public void pop() {
         this.regions.pop();
         if (this.regions.isEmpty()) {
-            RenderSystem.disableScissor();
+            RenderSystem.disableScissorForRenderTypeDraws();
         } else {
             this.apply(this.regions.peek());
         }
@@ -133,6 +133,6 @@ public final class ScissorStack {
      */
     public void clear() {
         this.regions.clear();
-        RenderSystem.disableScissor();
+        RenderSystem.disableScissorForRenderTypeDraws();
     }
 }

@@ -5,90 +5,92 @@ import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import it.unimi.dsi.fastutil.objects.Object2ObjectArrayMap;
-import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
-import net.minecraft.client.renderer.MultiBufferSource;
+import foundry.veil.api.client.render.vertex.VertexArray;
 import net.minecraft.client.renderer.rendertype.RenderType;
-import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.system.NativeResource;
 
-import javax.annotation.Nullable;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.function.Function;
 
-public class CachedBufferSource implements MultiBufferSource, NativeResource {
-
-    private final Object2ObjectMap<RenderType, ByteBufferBuilder> buffers = new Object2ObjectArrayMap<>();
-    private final Object2ObjectMap<RenderType, BufferBuilder> startedBuilders = new Object2ObjectArrayMap<>();
-
-    @Nullable
-    private RenderType lastSharedType;
-
-    private void clearBuffers() {
-        this.buffers.values().forEach(ByteBufferBuilder::close);
-        this.buffers.clear();
-    }
+/** Immediate Veil batches, flushed to the active framebuffer; no global VAO or implicit shader binding. */
+public class CachedBufferSource implements Function<RenderType, VertexConsumer>, NativeResource {
+    private final Map<RenderType, Batch> batches = new LinkedHashMap<>();
+    private @Nullable RenderType lastType;
+    private @Nullable VertexArray mesh;
 
     @Override
-    public @NotNull VertexConsumer getBuffer(@NotNull RenderType renderType) {
-        BufferBuilder last = this.startedBuilders.get(renderType);
-        if (last != null && !renderType.canConsolidateConsecutiveGeometry()) {
-            this.endBatch(renderType, last);
-            last = null;
-        }
+    public VertexConsumer apply(RenderType type) {
+        return this.getBuffer(type);
+    }
 
-        if (last != null) {
-            return last;
+    public VertexConsumer getBuffer(RenderType type) {
+        Batch batch = this.batches.get(type);
+        if (batch != null && !type.canConsolidateConsecutiveGeometry()) {
+            this.endBatch(type);
+            batch = null;
         }
+        if (batch == null) {
+            ByteBufferBuilder storage = new ByteBufferBuilder(RenderType.TRANSIENT_BUFFER_SIZE);
+            try {
+                batch = new Batch(storage, new BufferBuilder(storage, type.primitiveTopology(), type.format()));
+                this.batches.put(type, batch);
+            } catch (RuntimeException | Error e) {
+                storage.close();
+                throw e;
+            }
+        }
+        this.lastType = type;
+        return batch.builder;
+    }
 
-        ByteBufferBuilder bytebufferbuilder = this.buffers.computeIfAbsent(renderType, unused -> new ByteBufferBuilder(renderType.bufferSize()));
-        BufferBuilder builder = new BufferBuilder(bytebufferbuilder, renderType.mode(), renderType.format());
-        this.startedBuilders.put(renderType, builder);
-        return builder;
+    public void endLastBatch() {
+        if (this.lastType != null) this.endBatch(this.lastType);
+    }
+
+    public void endBatch() {
+        // Flush in first-use order. A failing draw must not leak the remaining native builders.
+        try {
+            while (!this.batches.isEmpty()) this.endBatch(this.batches.keySet().iterator().next());
+        } finally {
+            this.discardBatches();
+        }
+    }
+
+    public void endBatch(RenderType type) {
+        Batch batch = this.batches.remove(type);
+        if (batch == null) return;
+        if (type == this.lastType) this.lastType = null;
+        try (ByteBufferBuilder storage = batch.storage) {
+            if (this.mesh == null) this.mesh = VertexArray.create();
+            MeshData data = batch.builder.build();
+            if (data == null) return;
+            try {
+                if (type.sortOnUpload()) data.sortQuads(storage, RenderSystem.getProjectionType().vertexSorting());
+            } catch (RuntimeException | Error e) {
+                data.close();
+                throw e;
+            }
+            this.mesh.upload(data, VertexArray.DrawUsage.DYNAMIC); // Consumes data even on failure.
+            this.mesh.drawWithRenderType(type);
+        }
+    }
+
+    private void discardBatches() {
+        this.batches.values().forEach(batch -> batch.storage.close());
+        this.batches.clear();
+        this.lastType = null;
     }
 
     @Override
     public void free() {
-        this.clearBuffers();
-        this.startedBuilders.clear();
-        this.lastSharedType = null;
-    }
-
-    public void endLastBatch() {
-        if (this.lastSharedType != null) {
-            this.endBatch(this.lastSharedType);
-            this.lastSharedType = null;
+        this.discardBatches();
+        if (this.mesh != null) {
+            this.mesh.free();
+            this.mesh = null;
         }
     }
 
-    public void endBatch() {
-        this.endLastBatch();
-
-        for (RenderType rendertype : this.buffers.keySet()) {
-            this.endBatch(rendertype);
-        }
-
-        this.clearBuffers();
-    }
-
-    public void endBatch(RenderType renderType) {
-        BufferBuilder bufferbuilder = this.startedBuilders.remove(renderType);
-        if (bufferbuilder != null) {
-            this.endBatch(renderType, bufferbuilder);
-        }
-    }
-
-    private void endBatch(RenderType renderType, BufferBuilder builder) {
-        MeshData meshdata = builder.build();
-        if (meshdata != null) {
-            if (renderType.sortOnUpload()) {
-                ByteBufferBuilder bytebufferbuilder = this.buffers.computeIfAbsent(renderType, unused -> new ByteBufferBuilder(renderType.bufferSize()));
-                meshdata.sortQuads(bytebufferbuilder, RenderSystem.getVertexSorting());
-            }
-
-            renderType.draw(meshdata);
-        }
-
-        if (renderType.equals(this.lastSharedType)) {
-            this.lastSharedType = null;
-        }
-    }
+    private record Batch(ByteBufferBuilder storage, BufferBuilder builder) {}
 }

@@ -9,7 +9,7 @@ import gg.moonflower.molangcompiler.api.MolangEnvironment;
 import gg.moonflower.molangcompiler.api.MolangExpression;
 import gg.moonflower.molangcompiler.api.MolangRuntime;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
@@ -98,7 +98,7 @@ public class QuasarParticle {
         double d1 = dy;
         double d2 = dz;
         if (this.hasCollision && dx * dx + dy * dy + dz * dz < MAXIMUM_COLLISION_VELOCITY_SQUARED) {
-            Vec3 vec3 = Entity.collideBoundingBox(null, new Vec3(dx, dy, dz), box, this.level, List.of());
+            Vec3 vec3 = Entity.collideBoundingBox((Entity) null, new Vec3(dx, dy, dz), box, this.level, List.of());
             dx = vec3.x;
             dy = vec3.y;
             dz = vec3.z;
@@ -154,7 +154,7 @@ public class QuasarParticle {
     }
 
     private int getLightColor() {
-        return LevelRenderer.getLightColor(this.level, this.getBlockPosition());
+        return LightCoordsUtil.getLightCoords(this.level, this.getBlockPosition());
     }
 
     @ApiStatus.Internal

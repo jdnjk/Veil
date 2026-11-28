@@ -2,8 +2,8 @@ package foundry.veil.api.client.util;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.rendertype.RenderType;
+import foundry.veil.api.client.render.CachedBufferSource;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
 import org.jetbrains.annotations.NotNull;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
@@ -54,7 +54,7 @@ public class DebugFrustumRenderer {
                 .setNormal(norm.x(), norm.y(), norm.z());
     }
 
-    public static void renderFrustum(@NotNull MultiBufferSource source,
+    public static void renderFrustum(@NotNull CachedBufferSource source,
                                      @NotNull PoseStack stack,
                                      @NotNull Matrix4fc pose,
                                      @NotNull Matrix4fc projection,
@@ -78,7 +78,7 @@ public class DebugFrustumRenderer {
             }
         }
 
-        VertexConsumer consumer = source.getBuffer(RenderType.lines());
+        VertexConsumer consumer = source.getBuffer(RenderTypes.lines());
 
         // Near
         putLine(consumer, 0, 0, 0, 0, 1, 0, red, green, blue, alpha);

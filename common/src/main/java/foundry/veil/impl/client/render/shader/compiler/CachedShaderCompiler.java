@@ -3,55 +3,47 @@ package foundry.veil.impl.client.render.shader.compiler;
 import foundry.veil.api.client.render.shader.compiler.CompiledShader;
 import foundry.veil.api.client.render.shader.compiler.ShaderException;
 import foundry.veil.api.client.render.shader.compiler.VeilShaderSource;
-import it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
-import java.util.Objects;
+import java.util.HashMap;
+import java.util.Map;
 
-/**
- * Attempts to cache the exact same shader sources to reduce the number of compiled shaders.
- *
- * @author Ocelot
- */
 @ApiStatus.Internal
 public class CachedShaderCompiler extends DirectShaderCompiler {
-
-    private final Int2ObjectMap<CompiledShader> shaders;
+    private record StageKey(int type, Object source) {}
+    private final Map<StageKey, CompiledShader> stages = new HashMap<>();
 
     public CachedShaderCompiler(@Nullable ShaderProvider provider) {
         super(provider);
-        this.shaders = new Int2ObjectArrayMap<>();
     }
 
     @Override
     public CompiledShader compile(int type, Identifier path) throws IOException, ShaderException {
-        int hash = Objects.hash(type, path);
-        if (this.shaders.containsKey(hash)) {
-            return this.shaders.get(hash);
+        StageKey key = new StageKey(type, path);
+        CompiledShader stage = this.stages.get(key);
+        if (stage == null) {
+            stage = super.compile(type, path);
+            this.stages.put(key, stage);
         }
-        CompiledShader shader = super.compile(type, path);
-        this.shaders.put(hash, shader);
-        return shader;
+        return stage;
     }
 
     @Override
     public CompiledShader compile(int type, VeilShaderSource source) throws ShaderException {
-        int hash = Objects.hash(type, source.sourceId());
-        if (this.shaders.containsKey(hash)) {
-            return this.shaders.get(hash);
+        StageKey key = new StageKey(type, source);
+        CompiledShader stage = this.stages.get(key);
+        if (stage == null) {
+            stage = super.compile(type, source);
+            this.stages.put(key, stage);
         }
-        CompiledShader shader = super.compile(type, source);
-        this.shaders.put(hash, shader);
-        return shader;
+        return stage;
     }
 
     @Override
     public void free() {
-        super.free();
-        this.shaders.clear();
+        this.stages.clear();
     }
 }

@@ -1,5 +1,8 @@
 package foundry.veil.api.client.render.light.renderer;
 
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.api.client.render.light.DDALightData;
 import foundry.veil.api.client.render.light.data.LightData;
@@ -8,7 +11,6 @@ import foundry.veil.api.client.render.shader.program.UniformAccess;
 import net.minecraft.resources.Identifier;
 import org.joml.Vector3fc;
 
-import static org.lwjgl.opengl.GL12.GL_TEXTURE_3D;
 
 /**
  * Updates DDA uniforms for the light renderer.
@@ -23,7 +25,7 @@ public interface DDALightRenderer<T extends LightData & DDALightData> extends Li
      * @param voxelGridTexture The voxel grid texture to use
      * @param gridOrigin       The origin of the grid in world space
      */
-    void uploadVoxelGridUniforms(int voxelGridTexture, Vector3fc gridOrigin);
+    void uploadVoxelGridUniforms(GpuTextureView voxelGridTexture, Vector3fc gridOrigin);
 
     default boolean hasOccludedLights() {
         int visibleLights = this.getVisibleLights();
@@ -39,15 +41,15 @@ public interface DDALightRenderer<T extends LightData & DDALightData> extends Li
         return false;
     }
 
-    static void uploadVoxelGridUniforms(Identifier shaderId, int voxelGridTexture, Vector3fc gridOrigin) {
+    static void uploadVoxelGridUniforms(Identifier shaderId, GpuTextureView voxelGridTexture, Vector3fc gridOrigin) {
         uploadVoxelGridUniforms(VeilRenderSystem.renderer().getShaderManager().getShader(shaderId), voxelGridTexture, gridOrigin);
     }
 
-    static <T extends UniformAccess & TextureUniformAccess> void uploadVoxelGridUniforms(T program, int voxelGridTexture, Vector3fc gridOrigin) {
+    static <T extends UniformAccess & TextureUniformAccess> void uploadVoxelGridUniforms(T program, GpuTextureView voxelGridTexture, Vector3fc gridOrigin) {
         if (program == null) {
             return;
         }
-        program.setTexture("BlockGrid", GL_TEXTURE_3D, voxelGridTexture);
+        program.setTexture("BlockGrid", voxelGridTexture, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
         program.getUniformSafe("GridOrigin").setVector(gridOrigin);
     }
 }

@@ -5,7 +5,7 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import foundry.veil.api.quasar.emitters.shape.EmitterShape;
 import foundry.veil.api.util.CodecUtil;
 import net.minecraft.core.Holder;
-import net.minecraft.resources.RegistryFileCodec;
+import net.minecraft.core.registries.codec.RegistryFileCodec;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
@@ -23,7 +23,7 @@ public record EmitterShapeSettings(EmitterShape shape,
             CodecUtil.VECTOR3FC_CODEC.fieldOf("rotation").forGetter(EmitterShapeSettings::rotation),
             Codec.BOOL.fieldOf("from_surface").forGetter(EmitterShapeSettings::fromSurface)
     ).apply(instance, EmitterShapeSettings::new));
-    public static final Codec<Holder<EmitterShapeSettings>> CODEC = RegistryFileCodec.create(QuasarParticles.EMITTER_SHAPE_SETTINGS, DIRECT_CODEC);
+    public static final Codec<Holder<EmitterShapeSettings>> CODEC = RegistryFileCodec.create(QuasarParticles.EMITTER_SHAPE_SETTINGS, DIRECT_CODEC, true);
 
     public Vector3d getPos(RandomSource randomSource, Vector3dc pos) {
         return this.shape.getPoint(randomSource, this.dimensions, this.rotation, pos, this.fromSurface);
@@ -37,6 +37,6 @@ public record EmitterShapeSettings(EmitterShape shape,
     }
 
     public @Nullable Identifier getRegistryId() {
-        return QuasarParticles.registryAccess().registry(QuasarParticles.EMITTER_SHAPE_SETTINGS).map(registry -> registry.getKey(this)).orElse(null);
+        return QuasarParticles.registryAccess().lookup(QuasarParticles.EMITTER_SHAPE_SETTINGS).map(registry -> registry.getKey(this)).orElse(null);
     }
 }

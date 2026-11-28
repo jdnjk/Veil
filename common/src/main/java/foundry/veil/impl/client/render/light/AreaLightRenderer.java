@@ -1,19 +1,14 @@
 package foundry.veil.impl.client.render.light;
 
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.BufferBuilder;
-import com.mojang.blaze3d.vertex.DefaultVertexFormat;
-import com.mojang.blaze3d.vertex.MeshData;
+import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import foundry.veil.Veil;
 import foundry.veil.api.client.render.light.data.AreaLightData;
 import foundry.veil.api.client.render.light.renderer.DDALightRenderer;
 import foundry.veil.api.client.render.light.renderer.InstancedLightRenderer;
 import foundry.veil.api.client.render.light.renderer.LightRenderHandle;
-import foundry.veil.api.client.render.light.renderer.LightTypeRenderer;
 import foundry.veil.api.client.render.rendertype.VeilRenderType;
-import foundry.veil.api.client.render.vertex.VertexArray;
-import foundry.veil.api.client.render.vertex.VertexArrayBuilder;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.ApiStatus;
@@ -29,26 +24,11 @@ public class AreaLightRenderer extends InstancedLightRenderer<AreaLightData> imp
     private static final Identifier INSCATTERING_RENDER_TYPE = Veil.veilPath("light/inscattering/area");
 
     public AreaLightRenderer() {
-        super(Float.BYTES * 24 + 4);
-    }
-
-    @Override
-    protected MeshData createMesh() {
-        BufferBuilder builder = RenderSystem.renderThreadTesselator().begin(VertexFormat.Mode.TRIANGLE_STRIP, DefaultVertexFormat.POSITION);
-        LightTypeRenderer.createInvertedCube(builder);
-        return builder.buildOrThrow();
-    }
-
-    @Override
-    protected void setupBufferState(VertexArrayBuilder builder) {
-        builder.setVertexAttribute(1, VertexArray.INSTANCE_BUFFER, 4, VertexArrayBuilder.DataType.FLOAT, false, 0);
-        builder.setVertexAttribute(2, VertexArray.INSTANCE_BUFFER, 4, VertexArrayBuilder.DataType.FLOAT, false, Float.BYTES * 4);
-        builder.setVertexAttribute(3, VertexArray.INSTANCE_BUFFER, 4, VertexArrayBuilder.DataType.FLOAT, false, Float.BYTES * 8);
-        builder.setVertexAttribute(4, VertexArray.INSTANCE_BUFFER, 4, VertexArrayBuilder.DataType.FLOAT, false, Float.BYTES * 12); // matrix !
-        builder.setVertexAttribute(5, VertexArray.INSTANCE_BUFFER, 3, VertexArrayBuilder.DataType.FLOAT, false, Float.BYTES * 16); // color
-        builder.setVertexAttribute(6, VertexArray.INSTANCE_BUFFER, 2, VertexArrayBuilder.DataType.FLOAT, false, Float.BYTES * 19); // size
-        builder.setVertexAttribute(7, VertexArray.INSTANCE_BUFFER, 1, VertexArrayBuilder.DataType.UNSIGNED_SHORT, true, Float.BYTES * 21); // angle
-        builder.setVertexAttribute(8, VertexArray.INSTANCE_BUFFER, 3, VertexArrayBuilder.DataType.FLOAT, false, Float.BYTES * 21 + 4); // distance/occlusion/in-scatting
+        super(VertexFormat.builder(1).addAttribute("LightMatrix", GpuFormat.RGBA32_FLOAT, 4)
+                .addAttribute("Color", GpuFormat.RGB32_FLOAT)
+                .addAttribute("Size", GpuFormat.RG32_FLOAT)
+                .addAttribute("NormalizedAngle", 4, GpuFormat.R16_UNORM)
+                .addAttribute("Settings", GpuFormat.RGB32_FLOAT).build());
     }
 
     @Override
@@ -62,15 +42,10 @@ public class AreaLightRenderer extends InstancedLightRenderer<AreaLightData> imp
     }
 
     @Override
-    public void uploadVoxelGridUniforms(int voxelGridTexture, Vector3fc voxelGridOrigin) {
-        RenderType renderType = VeilRenderType.get(RENDER_TYPE);
-        if (renderType == null) {
-            return;
-        }
-
-        Identifier veilShaderId = VeilRenderType.getShards(renderType).veilShaderId();
-        if (veilShaderId != null) {
-            DDALightRenderer.uploadVoxelGridUniforms(veilShaderId, voxelGridTexture, voxelGridOrigin);
+    public void uploadVoxelGridUniforms(GpuTextureView voxelGridTexture, Vector3fc voxelGridOrigin) {
+        for (Identifier id : List.of(RENDER_TYPE, INSCATTERING_RENDER_TYPE)) {
+            RenderType type = VeilRenderType.get(id);
+            if (type != null) DDALightRenderer.uploadVoxelGridUniforms(VeilRenderType.getShader(type), voxelGridTexture, voxelGridOrigin);
         }
     }
 }

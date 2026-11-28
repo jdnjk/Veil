@@ -100,7 +100,7 @@ public final class DebugRenderHelper {
 
     public static void renderCircle(PoseStack pPoseStack, VertexConsumer pConsumer, int resolution, float radius, double x, double y, double z, float pRed, float pGreen, float pBlue, float pAlpha) {
         Minecraft mc = Minecraft.getInstance();
-        Camera pRenderInfo = mc.gameRenderer.getMainCamera();
+        Camera pRenderInfo = mc.gameRenderer.mainCamera();
 
         Quaternionf rotation = pRenderInfo.rotation();
         pPoseStack.pushPose();

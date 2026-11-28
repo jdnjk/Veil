@@ -234,9 +234,9 @@ public class SpotLightData extends LightData implements InstancedLightData, DDAL
 
     @Override
     public LightData setTo(Camera camera) {
-        Vec3 pos = camera.getPosition();
+        Vec3 pos = camera.position();
         this.position.set(pos.x, pos.y, pos.z);
-        this.orientation.identity().lookAlong(camera.getLookVector().mul(-1), camera.getUpVector());
+        this.orientation.identity().lookAlong(camera.forwardVector().mul(-1.0F, new Vector3f()), camera.upVector());
         this.markDirty();
         return this;
     }

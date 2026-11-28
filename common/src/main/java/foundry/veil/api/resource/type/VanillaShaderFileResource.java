@@ -1,13 +1,12 @@
 package foundry.veil.api.resource.type;
 
-import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.api.resource.VeilResourceAction;
 import foundry.veil.api.resource.VeilResourceInfo;
 import foundry.veil.api.resource.VeilResourceManager;
 import foundry.veil.impl.resource.action.TextEditAction;
-import foundry.veil.mixin.debug.accessor.DebugGameRendererAccessor;
-import imgui.extension.texteditor.TextEditorLanguage;
+import foundry.veil.api.util.CompositeReloadListener;
 import net.minecraft.client.Minecraft;
+import net.minecraft.util.Util;
 import org.jetbrains.annotations.ApiStatus;
 
 import java.util.List;
@@ -27,7 +26,7 @@ public record VanillaShaderFileResource(VeilResourceInfo resourceInfo) implement
 
     @Override
     public void hotReload(VeilResourceManager resourceManager) {
-        // I would rather reload only the specific shader, but it's more compatible to reload all shaders
-        VeilRenderSystem.renderer().getVanillaShaderCompiler().reload(((DebugGameRendererAccessor) Minecraft.getInstance().gameRenderer).getShaders().values());
+        Minecraft client = Minecraft.getInstance();
+        CompositeReloadListener.reloadStandalone(client.getShaderManager(), resourceManager.resources(this.resourceInfo), Util.backgroundExecutor(), client);
     }
 }

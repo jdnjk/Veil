@@ -158,7 +158,7 @@ public interface VeilPacketManager {
             throw new IllegalStateException("Cannot send clientbound payloads on the client");
         }
 
-        return packet -> chunkCache.broadcast(entity, packet);
+        return packet -> chunkCache.sendToTrackingPlayers(entity, clientGamePacket(packet));
     }
 
     /**
@@ -173,7 +173,12 @@ public interface VeilPacketManager {
             throw new IllegalStateException("Cannot send clientbound payloads on the client");
         }
 
-        return packet -> chunkCache.broadcastAndSend(entity, packet);
+        return packet -> chunkCache.sendToTrackingPlayersAndSelf(entity, clientGamePacket(packet));
+    }
+
+    @SuppressWarnings("unchecked") // The two tracking sinks send only to game-phase clients.
+    private static Packet<? super ClientGamePacketListener> clientGamePacket(Packet<?> packet) {
+        return (Packet<? super ClientGamePacketListener>) packet;
     }
 
     /**
@@ -199,7 +204,7 @@ public interface VeilPacketManager {
      * @return A sink to send packets to all players tracking that chunk
      */
     static PacketSink tracking(ServerLevel level, BlockPos pos) {
-        return tracking(level, new ChunkPos(pos));
+        return tracking(level, ChunkPos.containing(pos));
     }
 
     /**
@@ -211,7 +216,7 @@ public interface VeilPacketManager {
      * @return A sink to send packets to all players tracking that chunk
      */
     static PacketSink tracking(ServerLevel level, BlockPos min, BlockPos max) {
-        return packet -> ChunkPos.rangeClosed(new ChunkPos(min), new ChunkPos(max))
+        return packet -> ChunkPos.rangeClosed(ChunkPos.containing(min), ChunkPos.containing(max))
                 .flatMap(pos -> level.getChunkSource().chunkMap.getPlayers(pos, false).stream())
                 .distinct()
                 .forEach(player -> player.connection.send(packet));

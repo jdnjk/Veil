@@ -20,7 +20,6 @@
     "client.PipelinePoseStackMixin",
     "client.PipelineRenderSystemMixin",
     "client.PipelineRenderTargetMixin",
-    "client.PipelineShaderInstanceMixin",
     "client.PipelineTextureManagerMixin",
     "client.PipelineVertexBufferMixin",
     "client.PipelineWindowMixin"

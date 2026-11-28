@@ -1,45 +1,32 @@
 package foundry.veil.impl.client.render.shader.block;
 
-import foundry.veil.api.client.render.VeilRenderSystem;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import foundry.veil.api.client.render.shader.block.DynamicShaderBlock;
-import org.apache.commons.lang3.Validate;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
-import static org.lwjgl.opengl.GL30C.glBindBufferRange;
-
 @ApiStatus.Internal
 public class WrapperShaderBlockImpl extends ShaderBlockImpl<Object> implements DynamicShaderBlock<Object> {
-
+    private final GpuBufferSlice source;
     private int size;
 
-    public WrapperShaderBlockImpl(BufferBinding binding, int buffer) {
+    public WrapperShaderBlockImpl(BufferBinding binding, GpuBufferSlice source) {
         super(binding);
-        this.buffer = buffer;
+        if ((source.buffer().usage() & GpuBuffer.USAGE_UNIFORM) == 0) throw new IllegalArgumentException("Buffer lacks USAGE_UNIFORM");
+        this.source = source;
+        this.size = Math.toIntExact(source.length());
     }
 
     @Override
-    public void bind(int index) {
-        int binding = this.binding.getGlType();
-        Validate.inclusiveBetween(0, VeilRenderSystem.maxTargetBindings(binding), index);
-        glBindBufferRange(binding, index, this.buffer, 0, this.size);
-    }
-
-    @Override
-    public void unbind(int index) {
-        int binding = this.binding.getGlType();
-        Validate.inclusiveBetween(0, VeilRenderSystem.maxTargetBindings(binding), index);
-        glBindBufferRange(binding, index, 0, 0, this.size);
+    public GpuBufferSlice prepare() {
+        if (this.closed) throw new IllegalStateException("Uniform buffer wrapper is closed");
+        return this.source.slice(0, this.size);
     }
 
     @Override
     public void set(@Nullable Object value) {
-        throw new UnsupportedOperationException("Wrapper Shader Block cannot be set to a java object");
-    }
-
-    @Override
-    public @Nullable Object getValue() {
-        throw new UnsupportedOperationException("Wrapper Shader Block cannot be read as a java object");
+        throw new UnsupportedOperationException("Cannot write a Java value into an externally managed buffer");
     }
 
     @Override
@@ -48,12 +35,8 @@ public class WrapperShaderBlockImpl extends ShaderBlockImpl<Object> implements D
     }
 
     @Override
-    public void setSize(int newSize) {
-        this.size = newSize;
-    }
-
-    @Override
-    public void free() {
-        VeilRenderSystem.unbind(this);
+    public void setSize(int size) {
+        if (size <= 0 || size > this.source.length()) throw new IllegalArgumentException("Range outside wrapped buffer");
+        this.size = size;
     }
 }

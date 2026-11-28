@@ -3,17 +3,16 @@ package foundry.veil.api.resource.type;
 import foundry.veil.api.resource.VeilResourceAction;
 import foundry.veil.api.resource.VeilResourceInfo;
 import foundry.veil.api.resource.VeilResourceManager;
+import foundry.veil.api.util.CompositeReloadListener;
 import foundry.veil.impl.flare.FlareManager;
 import foundry.veil.impl.resource.action.TemplateInspectAction;
 import foundry.veil.impl.resource.action.TextEditAction;
 import imgui.extension.texteditor.TextEditorLanguage;
 import net.minecraft.util.Util;
 import net.minecraft.client.Minecraft;
-import net.minecraft.util.profiling.InactiveProfiler;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 
 public record FlareResource(VeilResourceInfo resourceInfo) implements VeilTextResource<FlareResource> {
 
@@ -31,7 +30,7 @@ public record FlareResource(VeilResourceInfo resourceInfo) implements VeilTextRe
 
     @Override
     public void hotReload(VeilResourceManager resourceManager) throws IOException {
-        FlareManager.Reloader.INSTANCE.reload(CompletableFuture::completedFuture, resourceManager.resources(this.resourceInfo), InactiveProfiler.INSTANCE, InactiveProfiler.INSTANCE, Util.backgroundExecutor(), Minecraft.getInstance());
+        CompositeReloadListener.reloadStandalone(FlareManager.Reloader.INSTANCE, resourceManager.resources(this.resourceInfo), Util.backgroundExecutor(), Minecraft.getInstance());
     }
 
     @Override

@@ -1,17 +1,16 @@
 package foundry.veil.impl.client.render.shader.program;
 
-import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.google.common.base.Suppliers;
-import com.mojang.blaze3d.pipeline.RenderTarget;
-import com.mojang.renderpearl.backend.opengl.GlStateManager;
-import com.mojang.blaze3d.shaders.Program;
-import com.mojang.blaze3d.shaders.Shader;
-import com.mojang.renderpearl.backend.opengl.Uniform;
+import com.mojang.blaze3d.pipeline.PipelineCache;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.pipeline.*;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
-import com.mojang.renderpearl.api.vertex.VertexFormatElement;
-import foundry.veil.Veil;
 import foundry.veil.api.client.render.VeilRenderSystem;
-import foundry.veil.api.client.render.ext.VeilDebug;
 import foundry.veil.api.client.render.shader.ShaderFeature;
 import foundry.veil.api.client.render.shader.ShaderSourceSet;
 import foundry.veil.api.client.render.shader.block.ShaderBlock;
@@ -19,966 +18,359 @@ import foundry.veil.api.client.render.shader.compiler.CompiledShader;
 import foundry.veil.api.client.render.shader.compiler.ShaderCompiler;
 import foundry.veil.api.client.render.shader.compiler.ShaderException;
 import foundry.veil.api.client.render.shader.compiler.VeilShaderSource;
-import foundry.veil.api.client.render.shader.program.ProgramDefinition;
-import foundry.veil.api.client.render.shader.program.ShaderBlendMode;
-import foundry.veil.api.client.render.shader.program.ShaderProgram;
-import foundry.veil.api.client.render.shader.program.ShaderUniformCache;
+import foundry.veil.api.client.render.shader.program.*;
 import foundry.veil.api.client.render.shader.texture.ShaderTextureSource;
-import foundry.veil.api.client.render.shader.uniform.ShaderUniform;
 import foundry.veil.api.client.render.shader.uniform.ShaderUniformAccess;
-import foundry.veil.api.client.render.texture.SamplerObject;
-import foundry.veil.api.client.render.texture.TextureFilter;
-import foundry.veil.api.client.util.VertexFormatCodec;
-import foundry.veil.ext.AbstractTextureExtension;
+import foundry.veil.api.client.render.shader.uniform.VeilUniformBlock;
+import foundry.veil.api.client.render.shader.uniform.VeilUniformSource;
 import foundry.veil.impl.client.render.shader.uniform.ShaderUniformImpl;
-import it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
-import it.unimi.dsi.fastutil.objects.Object2ObjectArrayMap;
-import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
-import it.unimi.dsi.fastutil.objects.ObjectArraySet;
-import it.unimi.dsi.fastutil.objects.ObjectSet;
+import it.unimi.dsi.fastutil.ints.*;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.ShaderInstance;
-import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.resources.Identifier;
-import net.minecraft.server.packs.PackResources;
-import net.minecraft.server.packs.repository.KnownPack;
-import net.minecraft.server.packs.resources.Resource;
-import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.ApiStatus;
-import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-import org.joml.*;
-import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.NativeResource;
+import org.joml.Matrix3f;
+import org.joml.Matrix4fc;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.nio.IntBuffer;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
-import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
-import static org.lwjgl.opengl.GL11C.GL_TRUE;
-import static org.lwjgl.opengl.GL20C.*;
-import static org.lwjgl.opengl.GL31C.GL_INVALID_INDEX;
-import static org.lwjgl.opengl.GL42C.GL_UNSIGNED_INT_ATOMIC_COUNTER;
-import static org.lwjgl.opengl.GL43C.GL_COMPUTE_SHADER;
-import static org.lwjgl.opengl.KHRDebug.GL_PROGRAM;
+import static org.lwjgl.opengl.GL20C.GL_FRAGMENT_SHADER;
+import static org.lwjgl.opengl.GL20C.GL_VERTEX_SHADER;
 
-/**
- * @author Ocelot
- */
 @ApiStatus.Internal
 public class ShaderProgramImpl implements ShaderProgram {
-
-    public static final VeilShaderSource DUMMY_FRAGMENT_SHADER = new VeilShaderSource(null, "out vec4 fragColor;void main(){fragColor=vec4(1.0);}");
-    private static final Matrix4f MODEL_VIEW_MATRIX = new Matrix4f();
-    private static final Matrix4f PROJECTION_MATRIX = new Matrix4f();
-
-    private static boolean restoreEquation = false;
-    private static int srcColorFactor = -1;
-    private static int dstColorFactor = -1;
-    private static int srcAlphaFactor = -1;
-    private static int dstAlphaFactor = -1;
-
+    private static final VeilShaderSource EMPTY_FRAGMENT = new VeilShaderSource(null, "#version 450\nvoid main() {}\n");
+    private static final ShaderUniformCache EMPTY_CACHE = new ShaderUniformCache(List.of());
     private final Identifier name;
-    private final ShaderTextureCache textures;
-    private final Int2ObjectMap<CompiledProgram> programs;
-    private final Object2ObjectMap<String, ShaderTexture> definitionSamplers;
-    private final ObjectSet<ShaderFeature> requiredFeatures;
-    private final Object2ObjectMap<CharSequence, ShaderBlock<?>> shaderBlocks;
-    private final Object2ObjectMap<String, ShaderUniformImpl> uniforms;
-    private final Supplier<Wrapper> wrapper;
+    private final Int2ObjectMap<Generation> variants = new Int2ObjectArrayMap<>();
+    private final Map<String, ShaderUniformImpl> uniforms = new HashMap<>();
+    private final ShaderTextureCache textures = new ShaderTextureCache();
+    private final Map<String, ShaderTextureSource.Binding> definitionSamplers = new HashMap<>();
+    private final Map<String, ShaderBlock<?>> shaderBlocks = new HashMap<>();
+    private final Map<String, GpuBufferSlice> externalSlices = new HashMap<>();
+    private final Map<String, GpuBufferSlice> drawBlocks = new HashMap<>();
 
-    private VertexFormat vertexFormat;
-    private ProgramDefinition definition;
-    private CompiledProgram compiledProgram;
-    private boolean validated;
+    private @Nullable ProgramDefinition definition;
+    private @Nullable Generation current;
+    private @Nullable Pipeline pipeline;
+    private PrimitiveTopology topology = PrimitiveTopology.TRIANGLES;
+    private boolean prepared;
 
     public ShaderProgramImpl(Identifier name) {
         this.name = name;
-        this.textures = new ShaderTextureCache(this);
-        this.programs = new Int2ObjectArrayMap<>(1);
-        this.definitionSamplers = new Object2ObjectArrayMap<>();
-        this.requiredFeatures = new ObjectArraySet<>();
-        this.shaderBlocks = new Object2ObjectArrayMap<>();
-        this.uniforms = new Object2ObjectArrayMap<>();
-        this.wrapper = Suppliers.memoize(() -> {
-            Wrapper.constructingProgram = this;
-            try {
-                return new Wrapper(this);
-            } catch (Exception e) {
-                throw new IllegalStateException("Failed to wrap shader program: " + name, e);
-            } finally {
-                Wrapper.constructingProgram = null;
-            }
-        });
     }
 
-    /**
-     * Saves the current blend state to be restored later with {@link #restoreBlendState()}.
-     *
-     * @param saveEquation Whether the blend equation needs to be reset after
-     */
-    public static void saveBlendState(boolean saveEquation) {
-        restoreEquation = saveEquation;
-        srcColorFactor = GlStateManager.BLEND.srcRgb;
-        dstColorFactor = GlStateManager.BLEND.dstRgb;
-        srcAlphaFactor = GlStateManager.BLEND.srcAlpha;
-        dstAlphaFactor = GlStateManager.BLEND.dstAlpha;
+    protected void attachShaders(Int2ObjectMap<CompiledShader> stages, @Nullable ProgramDefinition definition, ShaderSourceSet sourceSet, ShaderCompiler compiler) throws IOException, ShaderException {
+        for (var entry : Objects.requireNonNull(definition).shaders().int2ObjectEntrySet()) {
+            int type = entry.getIntKey();
+            stages.put(type, compiler.compile(type, sourceSet.getTypeConverter(type).idToFile(entry.getValue())));
+        }
     }
 
-    /**
-     * Restores the previously saved blend state.
-     */
-    public static void restoreBlendState() {
-        if (srcColorFactor == -1) {
-            return;
-        }
-
-        if (restoreEquation) {
-            glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-        }
-        GlStateManager._blendFuncSeparate(srcColorFactor, dstColorFactor, srcAlphaFactor, dstAlphaFactor);
-        srcColorFactor = -1;
-        dstColorFactor = -1;
-        srcAlphaFactor = -1;
-        dstAlphaFactor = -1;
-        restoreEquation = false;
-    }
-
-    /**
-     * Links and applies the specified shader program.
-     *
-     * @param program The program to apply
-     */
-    protected void applyProgram(CompiledProgram program) {
-        this.textures.clear();
-        this.compiledProgram = program;
-        this.vertexFormat = program.detectVertexFormat();
-        this.validated = !Veil.platform().isDevelopmentEnvironment();
-
-        Map<String, ShaderUniformImpl> old = new Object2ObjectArrayMap<>(this.uniforms);
-        this.uniforms.clear();
-
-        // Add all new uniforms
-        for (Map.Entry<String, ShaderUniformCache.Uniform> entry : this.compiledProgram.uniformCache.getUniforms().entrySet()) {
-            ShaderUniformCache.Uniform data = entry.getValue();
-            if (data.type() == GL_UNSIGNED_INT_ATOMIC_COUNTER) {
-                continue;
-            }
-
-            String name = entry.getKey();
-            ShaderUniformImpl uniform = old.remove(name);
-            if (uniform == null) {
-                uniform = new ShaderUniformImpl(this::getProgram, name);
-            }
-            uniform.set(data);
-            this.uniforms.put(name, uniform);
-        }
-
-        // Invalidate old uniforms
-        for (ShaderUniformImpl uniform : old.values()) {
-            uniform.free();
-        }
-
-        program.setup(this);
-    }
-
-    protected void attachShaders(CompiledProgram compiledProgram, ShaderSourceSet sourceSet, ShaderCompiler compiler) throws ShaderException, IOException {
-        Int2ObjectMap<Identifier> shaders = this.definition.shaders();
-        for (Int2ObjectMap.Entry<Identifier> entry : shaders.int2ObjectEntrySet()) {
-            int glType = entry.getIntKey();
-            Identifier source = entry.getValue();
-            compiledProgram.attachShader(glType, compiler.compile(glType, sourceSet.getTypeConverter(glType).idToFile(source)));
-        }
-
-        // This allows fragment shaders to be optional
-        if (!shaders.containsKey(GL_COMPUTE_SHADER) && !shaders.containsKey(GL_FRAGMENT_SHADER)) {
-            compiledProgram.attachShader(GL_FRAGMENT_SHADER, compiler.compile(GL_FRAGMENT_SHADER, DUMMY_FRAGMENT_SHADER));
+    private Generation link(int activeBuffers, @Nullable ProgramDefinition definition, ShaderSourceSet sourceSet, ShaderCompiler compiler) throws IOException, ShaderException {
+        Int2ObjectMap<CompiledShader> stages = new Int2ObjectArrayMap<>();
+        this.attachShaders(stages, definition, sourceSet, compiler);
+        CompiledShader vertex = stages.get(GL_VERTEX_SHADER);
+        if (vertex == null) throw new ShaderException("Missing vertex stage for " + this.name);
+        if (!stages.containsKey(GL_FRAGMENT_SHADER)) stages.put(GL_FRAGMENT_SHADER, compiler.compile(GL_FRAGMENT_SHADER, EMPTY_FRAGMENT));
+        PipelineShaderSource source = new PipelineShaderSource(this.name, vertex, stages.get(GL_FRAGMENT_SHADER));
+        Generation generation = new Generation(activeBuffers, Int2ObjectMaps.unmodifiable(stages), source, definition != null ? definition.blendMode() : null);
+        try {
+            // Validate the new sources before replacing a working generation. Subsequent draw states compile on demand.
+            generation.select(this.name, generation.defaultState(PrimitiveTopology.TRIANGLES, List.of(GpuFormat.RGBA8_UNORM)));
+            return generation;
+        } catch (RuntimeException e) {
+            generation.cache.close();
+            throw new ShaderException("Failed to compile pipeline " + this.name, e.getMessage());
         }
     }
 
     public void compile(int activeBuffers, ShaderSourceSet sourceSet, @Nullable ProgramDefinition definition, ShaderCompiler compiler) throws ShaderException, IOException {
-        ProgramDefinition old = this.definition;
+        Generation next = this.link(activeBuffers, definition, sourceSet, compiler);
+        this.apply(next);
+        this.variants.values().forEach(g -> g.cache.close());
+        this.variants.clear();
+        this.variants.put(activeBuffers, next);
         this.definition = definition;
-        try {
-            this.recompile(activeBuffers, sourceSet, compiler);
-        } catch (Throwable t) {
-            if (old != null) {
-                this.definition = old;
-            }
-            throw t;
-        }
-        // Compilation was successful, so update the state of this program
-        this.definitionSamplers.values().forEach(NativeResource::free);
+        this.definitionSamplers.values().forEach(ShaderTextureSource.Binding::close);
         this.definitionSamplers.clear();
-        this.requiredFeatures.clear();
-        if (this.definition != null) {
-            for (Map.Entry<String, ShaderTextureSource> entry : this.definition.samplers().entrySet()) {
-                this.definitionSamplers.put(entry.getKey(), ShaderTexture.create(entry.getValue()));
-            }
-            this.requiredFeatures.addAll(Arrays.asList(this.definition.requiredFeatures()));
-        }
+        if (definition != null) definition.samplers().forEach((name, source) -> this.definitionSamplers.put(name, new ShaderTextureSource.Binding(source)));
     }
 
     public void recompile(int activeBuffers, ShaderSourceSet sourceSet, ShaderCompiler compiler) throws ShaderException, IOException {
-        CompiledProgram compiledProgram = CompiledProgram.create(this.name, activeBuffers);
-        try {
-            this.attachShaders(compiledProgram, sourceSet, compiler);
-
-            CompiledProgram old = this.programs.put(activeBuffers, compiledProgram);
-            if (old != null) {
-                old.free();
-            }
-
-            compiledProgram.link();
-        } catch (Exception e) {
-            if (this.compiledProgram == null) {
-                // The initial program failed, so fully fail
-                this.freeInternal();
-            } else {
-                compiledProgram.free();
-            }
-            throw e;
-        }
-
-        this.applyProgram(compiledProgram);
+        Generation next = this.link(activeBuffers, this.definition, sourceSet, compiler);
+        this.apply(next);
+        Generation previous = this.variants.put(activeBuffers, next);
+        if (previous != null) previous.cache.close();
     }
 
-    /**
-     * Sets the active buffers for this shader
-     *
-     * @param activeBuffers The new active buffers
-     * @return Whether this shader needs to be scheduled for a recompilation
-     */
-    public boolean setActiveBuffers(int activeBuffers) {
-        CompiledProgram compiledProgram = this.programs.get(activeBuffers);
-        if (compiledProgram != null) {
-            if (this.compiledProgram != compiledProgram) {
-                this.applyProgram(compiledProgram);
+    private void apply(Generation next) {
+        Map<String, ShaderUniformImpl> old = new HashMap<>(this.uniforms);
+        this.uniforms.clear();
+        for (var def : next.source.source.uniforms()) {
+            if (def.sampler()) continue; // A descriptor is a resource, not an integer uniform.
+            ShaderUniformImpl value = old.get(def.name());
+            if (value != null && value.getOffset() == def.offset() && value.getType() == def.type() && value.getArrayLength() == def.arrayLength()) {
+                old.remove(def.name());
+            } else {
+                value = new ShaderUniformImpl(def.name(), Objects.requireNonNull(def.type()), def.arrayLength(), def.offset());
             }
-            return false;
+            this.uniforms.put(def.name(), value);
         }
-        return true;
+        old.values().forEach(ShaderUniformImpl::free);
+        this.current = next;
+        this.pipeline = next.select(this.name, next.defaultState(PrimitiveTopology.TRIANGLES, List.of(GpuFormat.RGBA8_UNORM)));
+        this.prepared = false;
+    }
+
+    public boolean setActiveBuffers(int activeBuffers) {
+        Generation variant = this.variants.get(activeBuffers);
+        if (variant == null) return true;
+        if (variant != this.current) this.apply(variant);
+        return false;
     }
 
     @Override
-    public void bind() {
-        VeilRenderSystem.clearShaderBlocks();
-        for (Object2ObjectMap.Entry<CharSequence, ShaderBlock<?>> entry : this.shaderBlocks.object2ObjectEntrySet()) {
-            VeilRenderSystem.bind(entry.getKey(), entry.getValue());
+    public void prepareDraw(@Nullable ShaderTextureSource.Context context, List<GpuFormat> colorFormats) {
+        Generation current = this.requireProgram();
+        this.prepare(context, current.defaultState(this.topology, colorFormats));
+    }
+
+    @Override
+    public void prepareDraw(@Nullable ShaderTextureSource.Context context, List<GpuFormat> colorFormats, int writeMask, @Nullable DepthStencilState depthState) {
+        Generation current = this.requireProgram();
+        State normal = current.defaultState(this.topology, colorFormats);
+        this.prepare(context, new State(normal.topology(), normal.bindings(), colorFormats, depthState, false, writeMask, null));
+    }
+
+    @Override
+    public void prepareDraw(@Nullable ShaderTextureSource.Context context, List<GpuFormat> colorFormats, PrimitiveTopology topology,
+                            List<VertexFormat> bindings, @Nullable DepthStencilState depth, boolean cull) {
+        this.prepare(context, new State(topology, bindings, colorFormats, depth, cull, ColorTargetState.WRITE_ALL, null));
+    }
+
+    @Override
+    public void prepareDraw(@Nullable ShaderTextureSource.Context context, List<GpuFormat> colorFormats,
+                            PrimitiveTopology topology, List<VertexFormat> bindings, RenderPipeline renderState) {
+        this.prepare(context, new State(topology, bindings, colorFormats, renderState.getDepthStencilState(), renderState.isCull(), ColorTargetState.WRITE_ALL, renderState));
+    }
+
+    private void prepare(@Nullable ShaderTextureSource.Context context, State state) {
+        Generation generation = this.requireProgram();
+        this.prepared = false;
+        this.pipeline = generation.select(this.name, state);
+        this.drawBlocks.clear();
+        for (String name : generation.source.externalBlocks) {
+            ShaderBlock<?> block = this.shaderBlocks.get(name);
+            if (block == null) block = VeilRenderSystem.getBoundBlock(name);
+            if (block != null) this.drawBlocks.put(name, block.prepare());
+            GpuBufferSlice slice = this.externalSlices.get(name);
+            if (slice != null) this.drawBlocks.put(name, slice);
         }
-        ShaderBlendMode blendMode = this.definition != null ? this.definition.blendMode() : null;
-        if (blendMode != null) {
-            saveBlendState(blendMode.hasEquation());
-            blendMode.apply();
+        if (generation.source.externalBlocks.contains("DynamicTransforms") && !this.drawBlocks.containsKey("DynamicTransforms")) {
+            this.drawBlocks.put("DynamicTransforms", RenderSystem.getDynamicUniforms().writeTransform(RenderSystem.getModelViewMatrixCopy()));
         }
-        ShaderProgram.super.bind();
-        if (this.compiledProgram != null && !this.validated) {
-            this.compiledProgram.validate(this);
-            this.validated = true;
+        if (generation.block.size() != 0) {
+            this.uniforms.values().forEach(u -> u.writeTo(generation.block));
+            var device = RenderSystem.getDevice();
+            this.drawBlocks.put(VeilUniformSource.BLOCK_NAME, device.createCommandEncoder().transientMemory().uploadGpu(generation.block.data(),
+                    device.getDeviceInfo().limits().minUniformOffsetAlignment(), GpuBuffer.USAGE_UNIFORM));
         }
+        this.textures.prepare(generation.metadata.getSamplers().keySet(), this.definitionSamplers, context);
+        this.prepared = true;
+    }
+
+    @Override
+    public void bind(RenderPass pass) {
+        if (!this.prepared || this.pipeline == null) throw new IllegalStateException("Call prepareDraw before opening a pass for " + this.name);
+        pass.setPipeline(this.pipeline.compiled());
+        RenderSystem.bindDefaultUniforms(pass);
+        this.drawBlocks.forEach(pass::setUniform);
+        this.textures.bind(pass);
+        this.prepared = false; // Transient uniform slices must never survive a frame boundary.
+    }
+
+    @Override
+    public PreparedDraw takePreparedDraw() {
+        if (!this.prepared || this.pipeline == null) throw new IllegalStateException("No prepared draw for " + this.name);
+        var compiled = this.pipeline.compiled();
+        var blocks = Map.copyOf(this.drawBlocks);
+        var samplers = this.textures.snapshot();
+        this.prepared = false;
+        return pass -> {
+            pass.setPipeline(compiled);
+            RenderSystem.bindDefaultUniforms(pass);
+            blocks.forEach(pass::setUniform);
+            samplers.accept(pass);
+        };
+    }
+
+    @Override
+    public RenderPipeline getPipeline() {
+        if (this.pipeline == null) throw new IllegalStateException("No compiled pipeline for " + this.name);
+        return this.pipeline.description();
     }
 
     @Override
     public void setDefaultUniforms(PrimitiveTopology mode, Matrix4fc modelViewMatrix, Matrix4fc projectionMatrix) {
-        this.wrapper.get().setDefaultUniforms(mode, MODEL_VIEW_MATRIX.set(modelViewMatrix), PROJECTION_MATRIX.set(projectionMatrix), Minecraft.getInstance().getWindow());
+        this.topology = mode;
+        this.getUniformSafe("ModelViewMat").setMatrix(modelViewMatrix);
+        this.getUniformSafe("ProjMat").setMatrix(projectionMatrix);
+        if (this.hasUniform("NormalMat")) this.getUniformSafe("NormalMat").setMatrix(modelViewMatrix.normal(new Matrix3f()));
+        var state = Minecraft.getInstance().gameRenderer.gameRenderState();
+        var level = state.levelRenderState;
+        var fog = level.cameraRenderState.fogData;
+        this.getUniformSafe("ScreenSize").setVector(state.windowRenderState.width, state.windowRenderState.height);
+        this.getUniformSafe("GlintAlpha").setFloat((float) state.optionsRenderState.glintStrength);
+        this.getUniformSafe("GameTime").setFloat(state.shouldRenderLevel ? ((level.gameTime % 24000L) + level.worldPartialTicks) / 24000.0F : 0);
+        this.getUniformSafe("FogStart").setFloat(Math.min(fog.environmentalStart, fog.renderDistanceStart));
+        this.getUniformSafe("FogEnd").setFloat(Math.min(fog.environmentalEnd, fog.renderDistanceEnd));
+        this.getUniformSafe("FogColor").setVector(fog.color);
+        this.getUniformSafe("ColorModulator").setVector(1, 1, 1, 1);
     }
+
+    @Override
+    public void free() { this.freeInternal(); }
 
     public void freeInternal() {
-        this.textures.clear();
-        for (CompiledProgram program : this.programs.values()) {
-            program.free();
-        }
+        this.variants.values().forEach(g -> g.cache.close());
+        this.variants.clear();
         this.uniforms.values().forEach(ShaderUniformImpl::free);
         this.uniforms.clear();
-        this.definitionSamplers.values().forEach(NativeResource::free);
+        this.definitionSamplers.values().forEach(ShaderTextureSource.Binding::close);
         this.definitionSamplers.clear();
-        this.vertexFormat = null;
-        this.compiledProgram = null;
-    }
-
-    @Override
-    public void free() {
-        this.freeInternal();
-    }
-
-    @Override
-    public Int2ObjectMap<CompiledShader> getShaders() {
-        return this.compiledProgram != null ? this.compiledProgram.shaders : Int2ObjectMaps.emptyMap();
-    }
-
-    @Override
-    public boolean isValid() {
-        return this.compiledProgram != null;
-    }
-
-    @Override
-    public Set<ShaderFeature> getRequiredFeatures() {
-        return this.requiredFeatures;
-    }
-
-    @Override
-    public @Nullable VertexFormat getFormat() {
-        return this.vertexFormat;
-    }
-
-    @Override
-    public Set<String> getDefinitionDependencies() {
-        return this.compiledProgram != null ? this.compiledProgram.definitionDependencies : Collections.emptySet();
-    }
-
-    @Override
-    public Identifier getName() {
-        return this.name;
-    }
-
-    @Override
-    public Wrapper toShaderInstance() {
-        return this.wrapper.get();
-    }
-
-    @Override
-    public int getUniformLocation(CharSequence name) {
-        if (this.compiledProgram == null) {
-            return -1;
-        }
-        ShaderUniformCache.Uniform uniform = this.compiledProgram.uniformCache.getUniform(name);
-        return uniform != null ? uniform.location() : -1;
-    }
-
-    @Override
-    public @Nullable ShaderUniformImpl getUniform(CharSequence name) {
-        ShaderUniformImpl uniform = this.uniforms.get(name.toString());
-        return uniform != null && uniform.isValid() ? uniform : null;
-    }
-
-    @Override
-    public ShaderUniformAccess getUniformSafe(CharSequence name) {
-        ShaderUniformImpl uniform = this.uniforms.get(name.toString());
-        return uniform != null && uniform.isValid() ? uniform : ShaderUniformAccess.EMPTY;
-    }
-
-    @Override
-    public boolean hasUniform(CharSequence name) {
-        return this.compiledProgram != null && this.compiledProgram.uniformCache.hasUniform(name.toString());
-    }
-
-    @Override
-    public int getUniformBlock(CharSequence name) {
-        if (this.compiledProgram == null) {
-            return GL_INVALID_INDEX;
-        }
-        ShaderUniformCache.UniformBlock block = this.compiledProgram.uniformCache.getUniformBlock(name.toString());
-        return block != null ? block.index() : GL_INVALID_INDEX;
-    }
-
-    @Override
-    public boolean hasUniformBlock(CharSequence name) {
-        return this.compiledProgram != null && this.compiledProgram.uniformCache.hasUniformBlock(name.toString());
-    }
-
-    @Override
-    public int getStorageBlock(CharSequence name) {
-        if (this.compiledProgram == null) {
-            return GL_INVALID_INDEX;
-        }
-        ShaderUniformCache.StorageBlock block = this.compiledProgram.uniformCache.getStorageBlock(name.toString());
-        return block != null ? block.index() : GL_INVALID_INDEX;
-    }
-
-    @Override
-    public boolean hasStorageBlock(CharSequence name) {
-        return this.compiledProgram != null && this.compiledProgram.uniformCache.hasStorageBlock(name.toString());
-    }
-
-    @Override
-    public int getProgram() {
-        return this.compiledProgram != null ? this.compiledProgram.program : 0;
-    }
-
-    @Override
-    public int getActiveDynamicBuffers() {
-        return this.compiledProgram != null ? this.compiledProgram.activeBuffers : 0;
-    }
-
-    @Override
-    public @Nullable ProgramDefinition getDefinition() {
-        return this.definition;
-    }
-
-    @Override
-    public void bindSamplers(@Nullable ShaderTextureSource.Context context, int samplerStart) {
-        if (this.compiledProgram == null) {
-            return;
-        }
-
-        if (context != null) {
-            for (Map.Entry<String, ShaderTexture> entry : this.definitionSamplers.entrySet()) {
-                ShaderTexture source = entry.getValue();
-                this.setTexture(entry.getKey(), source.textureSource.getTarget(context), source.textureSource.getId(context), source.samplerId());
-            }
-        }
-        this.textures.bind(this.compiledProgram.uniformCache, samplerStart);
-    }
-
-    @Override
-    public void setTexture(CharSequence name, int target, int textureId, int samplerId) {
-        if (this.compiledProgram != null && this.compiledProgram.uniformCache.hasSampler(name.toString())) {
-            this.textures.put(name, target, textureId, samplerId);
-        }
-    }
-
-    @Override
-    public void removeTexture(CharSequence name) {
-        this.textures.remove(name);
-    }
-
-    @Override
-    public void clearSamplers() {
         this.textures.clear();
-    }
-
-    public void addShaderBlock(String name, ShaderBlock<?> block) {
-        this.shaderBlocks.put(name, block);
-    }
-
-    public void clearShaderBlocks() {
+        this.drawBlocks.clear();
         this.shaderBlocks.clear();
+        this.externalSlices.clear();
+        this.pipeline = null;
+        this.current = null;
+        this.definition = null;
+        this.prepared = false;
     }
 
-    public record CompiledProgram(int program,
-                                  Int2ObjectMap<CompiledShader> shaders,
-                                  Int2ObjectMap<CompiledShader> shadersView,
-                                  ShaderUniformCache uniformCache,
-                                  Set<String> definitionDependencies,
-                                  int activeBuffers) implements NativeResource {
-
-        public static CompiledProgram create(Identifier id, int activeBuffers) {
-            int program = glCreateProgram();
-            VeilDebug.get().objectLabel(GL_PROGRAM, program, "Shader Program " + id);
-            Int2ObjectMap<CompiledShader> shaders = new Int2ObjectArrayMap<>(2);
-            Int2ObjectMap<CompiledShader> shadersView = Int2ObjectMaps.unmodifiable(shaders);
-            ShaderUniformCache uniforms = new ShaderUniformCache(() -> program);
-            Set<String> definitionDependencies = new HashSet<>();
-            return new CompiledProgram(program, shaders, shadersView, uniforms, definitionDependencies, activeBuffers);
-        }
-
-        public void attachShader(int glType, CompiledShader shader) {
-            CompiledShader old = this.shaders.put(glType, shader);
-            if (old != null) {
-                old.free();
-            }
-            glAttachShader(this.program, shader.id());
-        }
-
-        public @Nullable VertexFormat detectVertexFormat() {
-            VertexFormat best = null;
-            int bestElements = 0;
-
-            int activeAttributes = glGetProgrami(this.program, GL_ACTIVE_ATTRIBUTES);
-            Int2ObjectMap<String> names = new Int2ObjectArrayMap<>(activeAttributes);
-            try (MemoryStack stack = MemoryStack.stackPush()) {
-                IntBuffer size = stack.mallocInt(1);
-                IntBuffer type = stack.mallocInt(1);
-                for (int i = 0; i < activeAttributes; i++) {
-                    String name = glGetActiveAttrib(this.program, i, size, type);
-                    names.put(glGetAttribLocation(this.program, name), name);
-                }
-            }
-
-            for (VertexFormat format : VertexFormatCodec.getDefaultFormats().values()) {
-                List<VertexFormatElement> elements = format.getElements();
-                int foundElements = 0;
-                if (elements.size() > activeAttributes) {
-                    continue;
-                }
-
-                for (int i = 0; i < elements.size(); i++) {
-                    if (!format.getElementName(elements.get(i)).equals(names.get(i))) {
-                        break;
-                    }
-                    foundElements++;
-                }
-
-                if (foundElements < elements.size()) {
-                    continue;
-                }
-
-                if (bestElements <= activeAttributes && foundElements > bestElements) {
-                    best = format;
-                    bestElements = foundElements;
-                }
-            }
-
-            return best;
-        }
-
-        public void validate(ShaderProgram shaderProgram) {
-            glValidateProgram(this.program);
-            if (glGetProgrami(this.program, GL_VALIDATE_STATUS) != GL_TRUE) {
-                String log = StringUtils.trim(glGetProgramInfoLog(this.program));
-                Veil.LOGGER.warn("Failed to validate shader ({}) : {}", shaderProgram.getName(), log);
-            }
-        }
-
-        public void link() throws ShaderException {
-            glLinkProgram(this.program);
-            if (glGetProgrami(this.program, GL_LINK_STATUS) != GL_TRUE) {
-                String log = StringUtils.trim(glGetProgramInfoLog(this.program));
-                throw new ShaderException("Failed to link shader", log);
-            }
-
-            this.uniformCache.clear();
-            this.definitionDependencies.clear();
-            this.shaders.values().forEach(shader -> this.definitionDependencies.addAll(shader.definitionDependencies()));
-        }
-
-        public void setup(ShaderProgram shaderProgram) {
-            this.shaders.values().forEach(shader -> shader.apply(shaderProgram));
-        }
-
-        @Override
-        public void free() {
-            for (CompiledShader shader : this.shaders.values()) {
-                shader.free();
-            }
-            this.shaders.clear();
-            glDeleteProgram(this.program);
-            this.uniformCache.clear();
-            this.definitionDependencies.clear();
-        }
+    private Generation requireProgram() {
+        if (this.current == null) throw new IllegalStateException("Program is not compiled: " + this.name);
+        return this.current;
     }
 
-    public record ShaderTexture(ShaderTextureSource textureSource,
-                                @Nullable SamplerObject sampler) implements NativeResource {
+    @Override public int getActiveDynamicBuffers() { return this.current != null ? this.current.mask : 0; }
+    @Override public @Nullable ProgramDefinition getDefinition() { return this.definition; }
+    @Override public Int2ObjectMap<CompiledShader> getShaders() { return this.current != null ? this.current.stages : Int2ObjectMaps.emptyMap(); }
+    @Override public boolean isValid() { return this.current != null; }
+    @Override public Set<ShaderFeature> getRequiredFeatures() { return this.definition != null ? Set.of(this.definition.requiredFeatures()) : Set.of(); }
+    @Override public @Nullable VertexFormat getFormat() { return this.current != null ? this.current.source.inferredFormat : null; }
+    @Override public Set<String> getDefinitionDependencies() { return this.current != null ? this.current.dependencies : Set.of(); }
+    @Override public Identifier getName() { return this.name; }
+    @Override public ShaderUniformCache getUniformCache() { return this.current != null ? this.current.metadata : EMPTY_CACHE; }
+    @Override public boolean hasUniform(CharSequence name) { return this.uniforms.containsKey(name.toString()); }
+    @Override public @Nullable ShaderUniformImpl getUniform(CharSequence name) { return this.uniforms.get(name.toString()); }
+    @Override public ShaderUniformAccess getUniformSafe(CharSequence name) {
+        var uniform = this.getUniform(name);
+        return uniform != null ? uniform : ShaderUniformAccess.EMPTY;
+    }
+    @Override public int getUniformLocation(CharSequence name) {
+        var uniform = this.getUniform(name);
+        return uniform != null ? uniform.getOffset() : -1;
+    }
+    @Override public int getUniformBlock(CharSequence name) {
+        var block = this.getUniformCache().getUniformBlock(name.toString());
+        return block != null ? block.index() : -1; // index into declaration metadata, NOT a GL binding index
+    }
+    @Override public boolean hasUniformBlock(CharSequence name) { return this.getUniformCache().hasUniformBlock(name.toString()); }
+    @Override public int getStorageBlock(CharSequence name) { return -1; }
+    @Override public boolean hasStorageBlock(CharSequence name) { return false; }
+    @Override public void setStorageBlock(CharSequence name, int binding) { throw new UnsupportedOperationException("RenderPearl has no storage buffer descriptor"); }
+    @Override public void setUniformBlock(CharSequence name, int binding) { throw new UnsupportedOperationException("Bind a GpuBufferSlice by name, not an integer binding point"); }
+    @Override public void setUniformBlock(CharSequence name, @Nullable GpuBufferSlice slice) {
+        if (slice != null) this.externalSlices.put(name.toString(), slice); else this.externalSlices.remove(name.toString());
+    }
+    public void addShaderBlock(String name, ShaderBlock<?> block) { this.shaderBlocks.put(name, block); }
+    public void clearShaderBlocks() { this.shaderBlocks.clear(); }
+    @Override public void setTexture(CharSequence name, GpuTextureView view, GpuSampler sampler) { this.textures.put(name, view, sampler); }
+    @Override public boolean hasTextureOverride(CharSequence name) { return this.textures.hasOverride(name); }
+    @Override public void removeTexture(CharSequence name) { this.textures.remove(name); }
+    @Override public void clearSamplers() { this.textures.clear(); }
 
-        public static ShaderTexture create(ShaderTextureSource source) {
-            TextureFilter filter = source.filter();
-            SamplerObject samplerObject;
-            if (filter != null) {
-                samplerObject = SamplerObject.create();
-                samplerObject.setFilter(filter);
-            } else {
-                samplerObject = null;
-            }
-            return new ShaderTexture(source, samplerObject);
+    private record State(PrimitiveTopology topology, List<VertexFormat> bindings, List<GpuFormat> colors, @Nullable DepthStencilState depth, boolean cull, int writeMask, @Nullable RenderPipeline inherited) {
+        private State {
+            bindings = Collections.unmodifiableList(new ArrayList<>(bindings));
+            colors = Collections.unmodifiableList(new ArrayList<>(colors));
         }
 
-        @Override
-        public void free() {
-            if (this.sampler != null) {
-                this.sampler.free();
-            }
+        // VertexFormat.equals does not compare stepRate; use binding identity for pipeline keys.
+        @Override public boolean equals(Object obj) {
+            if (!(obj instanceof State other) || this.topology != other.topology || this.cull != other.cull || this.writeMask != other.writeMask ||
+                    this.inherited != other.inherited || !Objects.equals(this.depth, other.depth) || !this.colors.equals(other.colors) || this.bindings.size() != other.bindings.size()) return false;
+            for (int i = 0; i < this.bindings.size(); i++) if (this.bindings.get(i) != other.bindings.get(i)) return false;
+            return true;
         }
-
-        public int samplerId() {
-            return this.sampler != null ? this.sampler.getId() : 0;
+        @Override public int hashCode() {
+            int hash = Objects.hash(this.topology, this.colors, this.depth, this.cull, this.writeMask, this.inherited);
+            for (VertexFormat binding : this.bindings) hash = hash * 31 + System.identityHashCode(binding);
+            return hash;
         }
     }
+    private record Pipeline(RenderPipeline description, CompiledRenderPipeline compiled) {}
 
-    private static class DummyShaderResource extends Resource {
+    private static final class Generation {
+        final int mask;
+        final Int2ObjectMap<CompiledShader> stages;
+        final PipelineShaderSource source;
+        final Set<String> dependencies;
+        final VeilUniformBlock block;
+        final ShaderUniformCache metadata;
+        final PipelineCache cache;
+        final BindGroupLayout layout;
+        final Optional<BlendFunction> blend;
+        final Map<State, Pipeline> pipelines = new HashMap<>();
 
-        private static final byte[] DUMMY_SHADER = """
-                {
-                    "vertex": "dummy",
-                    "fragment": "dummy"
+        Generation(int mask, Int2ObjectMap<CompiledShader> stages, PipelineShaderSource source, @Nullable ShaderBlendMode blendMode) {
+            this.mask = mask;
+            this.stages = stages;
+            this.source = source;
+            this.dependencies = stages.values().stream().flatMap(s -> s.definitionDependencies().stream()).collect(Collectors.toUnmodifiableSet());
+            this.block = source.source.createBlock();
+            this.metadata = new ShaderUniformCache(source.source.uniforms(), source.externalBlocks);
+            BindGroupLayout.Builder builder = BindGroupLayout.builder();
+            this.metadata.getUniformBlocks().keySet().forEach(n -> builder.withUniform(n, UniformType.UNIFORM_BUFFER));
+            this.metadata.getSamplers().keySet().forEach(n -> builder.withUniform(n, UniformType.COMBINED_IMAGE_SAMPLER));
+            this.layout = builder.build();
+            this.blend = Optional.ofNullable(blendMode).map(ShaderBlendMode::toBlendFunction);
+            this.cache = new PipelineCache(RenderSystem.getDevice(), source);
+        }
+
+        State defaultState(PrimitiveTopology mode, List<GpuFormat> colors) {
+            VertexFormat format = this.source.inferredFormat;
+            return new State(mode, format != null ? List.of(format) : List.of(), colors, null, false, ColorTargetState.WRITE_ALL, null);
+        }
+
+        Pipeline select(Identifier name, State state) {
+            return this.pipelines.computeIfAbsent(state, key -> {
+                var builder = RenderPipeline.builder().withLocation(name).withVertexShader(this.source.vertexId).withFragmentShader(this.source.fragmentId)
+                        .withPrimitiveTopology(key.topology()).withBindGroupLayout(this.layout).withCull(key.cull());
+                if (key.inherited() != null) builder.withPolygonMode(key.inherited().getPolygonMode());
+                if (key.depth() != null) builder.withDepthStencilState(key.depth());
+                for (int i = 0; i < key.bindings().size(); i++) {
+                    if (key.bindings().get(i) != null) builder.withVertexBinding(i, key.bindings().get(i));
                 }
-                """.getBytes(StandardCharsets.UTF_8);
-
-        @SuppressWarnings("DataFlowIssue")
-        public DummyShaderResource() {
-            super(null, () -> new ByteArrayInputStream(DUMMY_SHADER));
-        }
-
-        @Override
-        public @NotNull PackResources source() {
-            throw new UnsupportedOperationException("No pack source");
-        }
-
-        @Override
-        public @NotNull String sourcePackId() {
-            return "dummy";
-        }
-
-        @Override
-        public @NotNull Optional<KnownPack> knownPackInfo() {
-            return Optional.empty();
-        }
-    }
-
-    /**
-     * @author Ocelot
-     */
-    public static class Wrapper extends ShaderInstance {
-
-        private static final Resource RESOURCE = new DummyShaderResource();
-        private static final VertexFormat DUMMY_FORMAT = VertexFormat.builder().build();
-
-        public static ShaderProgram constructingProgram = null;
-
-        private final ShaderProgram program;
-
-        private Wrapper(ShaderProgram program) throws IOException {
-            super(name -> Optional.of(RESOURCE), "", DUMMY_FORMAT);
-            this.program = program;
-        }
-
-        @Override
-        public void close() {
-        }
-
-        @Override
-        public void clear() {
-            ShaderProgram.unbind();
-        }
-
-        @Override
-        public void apply() {
-            this.program.bind();
-            this.program.bindSamplers(0);
-        }
-
-        @Override
-        public void attachToProgram() {
-            throw new UnsupportedOperationException("Cannot attach shader program wrapper");
-        }
-
-        @Override
-        public void markDirty() {
-        }
-
-        @Override
-        public @Nullable UniformWrapper getUniform(@NotNull String name) {
-            if (this.program != null && !this.program.hasUniform(name)) {
-                return null;
-            }
-            return (UniformWrapper) this.uniformMap.computeIfAbsent(name, unused -> new UniformWrapper(name, () -> Objects.requireNonNull(this.program).getUniform(name)));
-        }
-
-        @Override
-        public void setSampler(@NotNull String name, Object value) {
-            int target, textureId;
-            switch (value) {
-                case RenderTarget renderTarget -> {
-                    target = GL_TEXTURE_2D;
-                    textureId = renderTarget.getColorTextureId();
-                }
-                case AbstractTexture texture -> {
-                    target = ((AbstractTextureExtension) texture).getTextureTarget();
-                    textureId = texture.getId();
-                }
-                case Integer id -> {
-                    target = GL_TEXTURE_2D;
-                    textureId = id;
-                }
-                default -> {
-                    return;
-                }
-            }
-
-            if (textureId == 0) {
-                this.program.removeTexture(name);
-            } else {
-                this.program.setTexture(name, target, textureId);
-            }
-        }
-
-        @Override
-        public @NotNull VertexFormat getVertexFormat() {
-            VertexFormat format = this.program.getFormat();
-            return format != null ? format : super.getVertexFormat();
-        }
-
-        /**
-         * @return The backing shader program
-         */
-        public ShaderProgram program() {
-            return this.program;
-        }
-    }
-
-    /**
-     * @author Ocelot
-     */
-    public static class UniformWrapper extends Uniform {
-
-        private static final Matrix2f MAT2X2 = new Matrix2f();
-        private static final Matrix3f MAT3X3 = new Matrix3f();
-        private static final Matrix3x2f MAT3X2 = new Matrix3x2f();
-        private static final Matrix4x3f MAT4X3 = new Matrix4x3f();
-        private static final Matrix4f MAT4X4 = new Matrix4f();
-
-        private final Supplier<ShaderUniform> uniform;
-
-        @SuppressWarnings("DataFlowIssue")
-        public UniformWrapper(String name, Supplier<ShaderUniform> uniform) {
-            super(name, UT_INT1, 0, null);
-            super.close(); // Free constructor allocated resources
-            this.uniform = uniform;
-        }
-
-        private ShaderUniformAccess getUniform() {
-            ShaderUniform uniform = this.uniform.get();
-            return uniform != null ? uniform : ShaderUniformAccess.EMPTY;
-        }
-
-        @Override
-        public void setLocation(int location) {
-        }
-
-        @Override
-        public void set(int index, float value) {
-            throw new UnsupportedOperationException("Use absolute set");
-        }
-
-        @Override
-        public void set(float value) {
-            this.getUniform().setFloat(value);
-        }
-
-        @Override
-        public void set(float x, float y) {
-            this.getUniform().setVector(x, y);
-        }
-
-        @Override
-        public void set(float x, float y, float z) {
-            this.getUniform().setVector(x, y, z);
-        }
-
-        @Override
-        public void set(float x, float y, float z, float w) {
-            this.getUniform().setVector(x, y, z, w);
-        }
-
-        @Override
-        public void set(@NotNull Vector3f value) {
-            this.getUniform().setVector(value);
-        }
-
-        @Override
-        public void set(@NotNull Vector4f value) {
-            this.getUniform().setVector(value);
-        }
-
-        @Override
-        public void setSafe(float x, float y, float z, float w) {
-            this.set(x, y, z, w);
-        }
-
-        @Override
-        public void set(int value) {
-            this.getUniform().setInt(value);
-        }
-
-        @Override
-        public void set(int x, int y) {
-            this.getUniform().setVectorI(x, y);
-        }
-
-        @Override
-        public void set(int x, int y, int z) {
-            this.getUniform().setVectorI(x, y, z);
-        }
-
-        @Override
-        public void set(int x, int y, int z, int w) {
-            this.getUniform().setVectorI(x, y, z, w);
-        }
-
-        @Override
-        public void setSafe(int x, int y, int z, int w) {
-            this.set(x, y, z, w);
-        }
-
-        @Override
-        public void set(float @NotNull [] values) {
-            this.getUniform().setVector(values);
-        }
-
-        @Override
-        public void setMat2x2(float m00, float m01, float m10, float m11) {
-            this.getUniform().setMatrix(MAT2X2.set(m00, m01, m10, m11), false);
-        }
-
-        @Override
-        public void setMat2x3(float m00, float m01, float m02, float m10, float m11, float m12) {
-            this.getUniform().setMatrix2x3(MAT3X2.set(
-                    m00, m10,
-                    m01, m11,
-                    m02, m12
-            ), false);
-        }
-
-        @Override
-        public void setMat2x4(float m00, float m01, float m02, float m03, float m10, float m11, float m12, float m13) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public void setMat3x2(float m00, float m01, float m10, float m11, float m20, float m21) {
-            this.getUniform().setMatrix3x2(MAT3X2.set(m00, m01, m10, m11, m20, m21), false);
-        }
-
-        @Override
-        public void setMat3x3(float m00, float m01, float m02, float m10, float m11, float m12, float m20, float m21, float m22) {
-            this.getUniform().setMatrix(MAT3X3.set(m00, m01, m02, m10, m11, m12, m20, m21, m22), false);
-        }
-
-        @Override
-        public void setMat3x4(
-                float m00,
-                float m01,
-                float m02,
-                float m03,
-                float m10,
-                float m11,
-                float m12,
-                float m13,
-                float m20,
-                float m21,
-                float m22,
-                float m23
-        ) {
-            this.getUniform().setMatrix3x4(MAT4X3.set(
-                    m00, m10, m20,
-                    m01, m11, m21,
-                    m02, m12, m22,
-                    m03, m13, m23
-            ), false);
-        }
-
-        @Override
-        public void setMat4x3(
-                float m00,
-                float m01,
-                float m02,
-                float m03,
-                float m10,
-                float m11,
-                float m12,
-                float m13,
-                float m20,
-                float m21,
-                float m22,
-                float m23) {
-            this.getUniform().setMatrix4x3(MAT4X3.set(m00, m01, m02, m03, m10, m11, m12, m13, m20, m21, m22, m23), false);
-        }
-
-        @Override
-        public void setMat4x2(float m00, float m01, float m02, float m03, float m10, float m11, float m12, float m13) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public void setMat4x4(
-                float m00,
-                float m01,
-                float m02,
-                float m03,
-                float m10,
-                float m11,
-                float m12,
-                float m13,
-                float m20,
-                float m21,
-                float m22,
-                float m23,
-                float m30,
-                float m31,
-                float m32,
-                float m33
-        ) {
-            this.getUniform().setMatrix(MAT4X4.set(m00, m01, m02, m03, m10, m11, m12, m13, m20, m21, m22, m23, m30, m31, m32, m33), false);
-        }
-
-        @Override
-        public void set(@NotNull Matrix3f value) {
-            this.getUniform().setMatrix(value, false);
-        }
-
-        @Override
-        public void set(@NotNull Matrix4f value) {
-            this.getUniform().setMatrix(value, false);
-        }
-
-        @Override
-        public void upload() {
-        }
-
-        @Override
-        public void close() {
-        }
-
-        @Override
-        public int getLocation() {
-            ShaderUniform uniform = this.uniform.get();
-            return uniform != null ? uniform.getLocation() : -1;
-        }
-    }
-
-    public static class ShaderWrapper extends Program {
-
-        private final Type type;
-        private final ShaderProgram program;
-
-        public ShaderWrapper(Type type, ShaderProgram program) {
-            super(type, 0, getName(type, program));
-            this.type = type;
-            this.program = program;
-        }
-
-        private static String getName(Type type, ShaderProgram program) {
-            ProgramDefinition definition = program.getDefinition();
-            if (definition != null) {
-                switch (type) {
-                    case VERTEX -> {
-                        Identifier vertex = definition.vertex();
-                        if (vertex != null) {
-                            return vertex.toString();
-                        }
-                    }
-                    case FRAGMENT -> {
-                        Identifier fragment = definition.fragment();
-                        if (fragment != null) {
-                            return fragment.toString();
-                        }
+                for (int i = 0; i < key.colors().size(); i++) {
+                    GpuFormat format = key.colors().get(i);
+                    if (format == null) builder.withUnusedColorTargetState(i);
+                    else {
+                        var targets = key.inherited() != null ? key.inherited().getColorTargetStates() : List.<ColorTargetState>of();
+                        var target = i < targets.size() ? targets.get(i) : null;
+                        var blend = this.blend.isPresent() || target == null ? this.blend : target.blendFunction();
+                        builder.withColorTargetState(i, new ColorTargetState(blend, format, target != null ? target.writeMask() : key.writeMask()));
                     }
                 }
-            }
-            return Veil.MODID + ":dummy_" + type.getName();
-        }
-
-        @Override
-        public void attachToShader(@NotNull Shader shader) {
-        }
-
-        @Override
-        public void close() {
-        }
-
-        @Override
-        public @NotNull String getName() {
-            return getName(this.type, this.program);
-        }
-
-        @Override
-        public int getId() {
-            switch (this.type) {
-                case VERTEX -> {
-                    CompiledShader vertex = this.program.getVertexShader();
-                    return vertex != null ? vertex.id() : 0;
-                }
-                case FRAGMENT -> {
-                    CompiledShader fragment = this.program.getFragmentShader();
-                    return fragment != null ? fragment.id() : 0;
-                }
-            }
-            return super.getId();
+                RenderPipeline pipeline = builder.build();
+                var compiled = this.cache.get(pipeline);
+                if (compiled == null) throw new IllegalStateException("RenderPearl rejected pipeline " + name + " (see compiler diagnostics)");
+                return new Pipeline(pipeline, compiled);
+            });
         }
     }
 }

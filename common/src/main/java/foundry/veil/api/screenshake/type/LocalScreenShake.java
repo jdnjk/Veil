@@ -37,8 +37,8 @@ public class LocalScreenShake extends GlobalScreenShake {
     @Override
     protected float getStrength() {
         float strength = super.getStrength();
-        Camera camera = Minecraft.getInstance().gameRenderer.getMainCamera();
-        float distanceMultiplier = Mth.clamp((float) (1.0f - (camera.getPosition().distanceTo(this.position) / this.radius)), 0, 1);
+        Camera camera = Minecraft.getInstance().gameRenderer.mainCamera();
+        float distanceMultiplier = Mth.clamp((float) (1.0f - (camera.position().distanceTo(this.position) / this.radius)), 0, 1);
         return this.falloff.ease(distanceMultiplier) * strength;
     }
 }

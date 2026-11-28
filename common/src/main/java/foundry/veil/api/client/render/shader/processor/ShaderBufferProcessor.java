@@ -41,7 +41,7 @@ public class ShaderBufferProcessor implements ShaderPreProcessor {
 
             try {
                 Identifier name = Identifier.parse(bufferId);
-                VeilShaderBufferLayout<?> layout = VeilShaderBufferRegistry.REGISTRY.get(name);
+                VeilShaderBufferLayout<?> layout = VeilShaderBufferRegistry.REGISTRY.getValue(name);
                 if (layout == null) {
                     throw new IOException("Unknown buffer: " + name);
                 }

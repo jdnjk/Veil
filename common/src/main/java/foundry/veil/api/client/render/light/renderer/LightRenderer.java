@@ -118,7 +118,7 @@ public final class LightRenderer implements NativeResource {
     @SuppressWarnings("unchecked")
     public <T extends LightData> LightRenderHandle<T> addLight(T lightData) {
         Objects.requireNonNull(lightData, "light");
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         return ((LightTypeRenderer<T>) this.renderers.computeIfAbsent(lightData.getType(), lightType -> lightType.rendererFactory().createRenderer())).addLight(lightData);
     }
 
@@ -131,7 +131,7 @@ public final class LightRenderer implements NativeResource {
     @SuppressWarnings("unchecked")
     public <T extends LightData> LightRenderHandle<T> addLight(LightRenderHandle<T> handle) {
         Objects.requireNonNull(handle, "light");
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         return ((LightTypeRenderer<T>) this.renderers.computeIfAbsent(handle.getLightData().getType(), lightType -> lightType.rendererFactory().createRenderer())).steal(handle);
     }
 

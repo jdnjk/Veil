@@ -1,101 +1,101 @@
 package foundry.veil.impl.client.render.framebuffer;
 
-import foundry.veil.api.client.render.VeilRenderSystem;
-import foundry.veil.api.client.render.framebuffer.AdvancedFbo;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import foundry.veil.api.client.render.framebuffer.AdvancedFboTextureAttachment;
+import foundry.veil.api.client.render.framebuffer.FramebufferAttachmentDefinition;
 import foundry.veil.api.client.render.texture.TextureFilter;
-import org.apache.commons.lang3.Validate;
 import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.Nullable;
 
-import static org.lwjgl.opengl.ARBDirectStateAccess.glNamedFramebufferTexture;
-import static org.lwjgl.opengl.ARBDirectStateAccess.glNamedFramebufferTextureLayer;
-import static org.lwjgl.opengl.GL11.GL_TEXTURE_2D;
-import static org.lwjgl.opengl.GL30.GL_FRAMEBUFFER;
-import static org.lwjgl.opengl.GL30.glFramebufferTextureLayer;
-import static org.lwjgl.opengl.GL30C.GL_DEPTH_ATTACHMENT;
-import static org.lwjgl.opengl.GL30C.glFramebufferTexture2D;
+import static org.lwjgl.opengl.GL30C.*;
 
+/**
+ * A non-owning attachment. Neither replacing nor closing it closes the caller's texture or view.
+ */
 @ApiStatus.Internal
 public class AdvancedFboMutableTextureAttachment extends AdvancedFboTextureAttachment {
 
-    private int textureId;
-    private int layer;
+    private boolean created;
+    private @Nullable GpuTextureView wrapped;
 
-    public AdvancedFboMutableTextureAttachment(int attachmentType, int textureId, int layer, String name) {
-        this(attachmentType, 0, textureId, layer, name);
-    }
-
-    /**
-     * @param internalFormat The internal format of the wrapped texture, used to detect if the wrapped texture has a stencil component
-     */
-    public AdvancedFboMutableTextureAttachment(int attachmentType, int internalFormat, int textureId, int layer, String name) {
-        super(attachmentType, internalFormat, 0, 0, 0, 1, TextureFilter.CLAMP, name);
-        this.setTexture(textureId, layer);
-    }
-
-    @Override
-    public void attach(AdvancedFbo framebuffer, int attachment) {
-        int attachmentType = this.getAttachmentType();
-        Validate.isTrue(attachmentType < GL_DEPTH_ATTACHMENT || attachment == 0, "Only one depth buffer attachment is supported.");
-
-        if (VeilRenderSystem.directStateAccessSupported()) {
-            if (this.layer == -1) {
-                glNamedFramebufferTexture(
-                        framebuffer.getId(),
-                        attachmentType + attachment,
-                        this.textureId,
-                        0
-                );
-            } else {
-                glNamedFramebufferTextureLayer(
-                        framebuffer.getId(),
-                        attachmentType + attachment,
-                        this.textureId,
-                        0,
-                        this.layer
-                );
-            }
-        } else {
-            if (this.layer == -1) {
-                glFramebufferTexture2D(
-                        GL_FRAMEBUFFER,
-                        attachmentType + attachment,
-                        GL_TEXTURE_2D,
-                        this.textureId,
-                        0
-                );
-            } else {
-                glFramebufferTextureLayer(
-                        GL_FRAMEBUFFER,
-                        attachmentType + attachment,
-                        this.textureId,
-                        0,
-                        this.layer
-                );
-            }
-        }
+    public AdvancedFboMutableTextureAttachment(int attachmentType, @Nullable GpuTextureView view, int layer, @Nullable String name) {
+        super(attachmentType, 0, 0, 0, 0, 1, TextureFilter.CLAMP, name);
+        this.setTexture(view, layer);
+        this.sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
     }
 
     @Override
     public void create() {
+        this.created = true;
+        this.setTexture(this.wrapped, -1);
     }
 
     @Override
     public AdvancedFboMutableTextureAttachment clone() {
-        return new AdvancedFboMutableTextureAttachment(this.getAttachmentType(), this.getFormat(), this.textureId, this.layer, this.getName());
+        return new AdvancedFboMutableTextureAttachment(this.getAttachmentType(), this.wrapped, -1, this.getName());
     }
 
     @Override
-    public void releaseId() {
+    public int getFormat() {
+        return FramebufferAttachmentDefinition.Format.fromGpuFormat(this.getGpuFormat()).getInternalFormat();
     }
 
     @Override
-    public int getId() {
-        return this.textureId;
+    public GpuFormat getGpuFormat() {
+        return java.util.Objects.requireNonNull(this.texture, "Detached texture").getFormat();
     }
 
-    public void setTexture(int textureId, int layer) {
-        this.textureId = textureId;
-        this.layer = layer;
+    @Override
+    public int getWidth() {
+        return this.textureView != null ? this.textureView.getWidth(0) : 0;
+    }
+
+    @Override
+    public int getHeight() {
+        return this.textureView != null ? this.textureView.getHeight(0) : 0;
+    }
+
+    @Override
+    public void close() {
+        if (this.renderView != null && this.renderView != this.textureView) this.renderView.close();
+        this.created = false;
+        this.renderView = null;
+        this.textureView = null;
+        this.texture = null;
+    }
+
+    public void setTexture(@Nullable GpuTextureView view, int layer) {
+        if (layer < -1 || layer > 0 || (view != null && view.texture().getDepthOrLayers() != 1)) {
+            throw new UnsupportedOperationException("RenderPearl does not expose array-layer attachment views");
+        }
+        if (view != null) {
+            GpuFormat format = view.texture().getFormat();
+            if (view.isClosed() || view.texture().isClosed() || (view.texture().usage() & GpuTexture.USAGE_RENDER_ATTACHMENT) == 0 ||
+                    (this.getAttachmentType() == GL_COLOR_ATTACHMENT0 ? !format.hasColorAspect() : !format.hasDepthAspect()) ||
+                    (this.getAttachmentType() == GL_DEPTH_STENCIL_ATTACHMENT && !format.hasStencilAspect())) {
+                throw new IllegalArgumentException("Invalid texture view for attachment: " + format);
+            }
+        }
+        if (this.wrapped == view && this.renderView != null) return;
+        GpuTextureView renderView = !this.created ? null : view != null && view.mipLevels() > 1
+                ? RenderSystem.getDevice().createTextureView(view.texture(), view.baseMipLevel(), 1) : view;
+        if (this.renderView != null && this.renderView != this.textureView) this.renderView.close();
+        this.wrapped = view;
+        this.renderView = renderView;
+        this.textureView = view;
+        this.texture = view != null ? view.texture() : null;
+    }
+
+    @Override
+    public boolean canSample() {
+        return this.texture != null && (this.texture.usage() & GpuTexture.USAGE_TEXTURE_BINDING) != 0;
+    }
+
+    public @Nullable GpuTextureView getWrappedView() {
+        return this.wrapped;
     }
 }

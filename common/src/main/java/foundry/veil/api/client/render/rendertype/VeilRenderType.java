@@ -7,14 +7,19 @@ import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
 import foundry.veil.Veil;
 import foundry.veil.api.client.render.VeilRenderSystem;
+import foundry.veil.api.client.render.shader.program.ShaderProgram;
 import foundry.veil.api.client.render.vertex.VeilVertexFormat;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Util;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.WeakHashMap;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
@@ -30,6 +35,9 @@ import java.util.function.Function;
  */
 public final class VeilRenderType {
 
+    private static final Map<RenderType, Identifier> SHADERS = new WeakHashMap<>();
+    private static final Map<RenderType, List<RenderType>> ADDITIONAL_LAYERS = new WeakHashMap<>();
+
     private static final BiFunction<Identifier, Boolean, RenderType> QUASAR_PARTICLE = Util.memoize((texture, additive) ->
             builder(Veil.MODID + ":quasar_particle", VeilVertexFormat.QUASAR_PARTICLE, PrimitiveTopology.QUADS, RenderType.SMALL_BUFFER_SIZE, false, true)
                     .withShader(Veil.veilPath("quasar/particle"))
@@ -40,8 +48,8 @@ public final class VeilRenderType {
                     .create());
 
     private static final BiFunction<Identifier, Boolean, RenderType> QUASAR_TRAIL = Util.memoize((texture, additive) ->
-            builder(Veil.MODID + ":quasar_trail", VertexFormat.NEW_ENTITY, PrimitiveTopology.TRIANGLE_STRIP, RenderType.TRANSIENT_BUFFER_SIZE, false, false)
-                    .withShader(Veil.veilPath("rendertype_entity_translucent_emissive"))
+            builder(Veil.MODID + ":quasar_trail", RenderPipelines.ENTITY_TRANSLUCENT_EMISSIVE.getVertexFormatBinding(0), PrimitiveTopology.TRIANGLE_STRIP, RenderType.TRANSIENT_BUFFER_SIZE, false, false)
+                    .withPipeline(RenderPipelines.ENTITY_TRANSLUCENT_EMISSIVE)
                     .texture(texture)
                     .transparency(additive ? Transparency.ADDITIVE : Transparency.TRANSLUCENT)
                     .writeMask(WriteMask.COLOR_DEPTH)
@@ -49,8 +57,8 @@ public final class VeilRenderType {
                     .create());
 
     private static final Function<Boolean, RenderType> NO_TEXTURE_QUASAR_TRAIL = Util.memoize(additive ->
-            builder(Veil.MODID + ":quasar_trail", VertexFormat.NEW_ENTITY, PrimitiveTopology.TRIANGLE_STRIP, RenderType.TRANSIENT_BUFFER_SIZE, false, false)
-                    .withShader(Veil.veilPath("rendertype_entity_translucent_emissive"))
+            builder(Veil.MODID + ":quasar_trail", RenderPipelines.ENTITY_TRANSLUCENT_EMISSIVE.getVertexFormatBinding(0), PrimitiveTopology.TRIANGLE_STRIP, RenderType.TRANSIENT_BUFFER_SIZE, false, false)
+                    .withPipeline(RenderPipelines.ENTITY_TRANSLUCENT_EMISSIVE)
                     .transparency(additive ? Transparency.ADDITIVE : Transparency.TRANSLUCENT)
                     .writeMask(WriteMask.COLOR_DEPTH)
                     .cull(Cull.NONE)
@@ -96,6 +104,34 @@ public final class VeilRenderType {
     @Contract(pure = true)
     public static @Nullable RenderType get(Identifier id, Object... params) {
         return VeilRenderSystem.renderer().getDynamicRenderTypeManager().get(id, params);
+    }
+
+    static void registerShader(RenderType type, Identifier id) {
+        SHADERS.put(type, id);
+    }
+
+    /** Resolves the current Veil program so render types survive resource reloads. */
+    public static @Nullable ShaderProgram getShader(RenderType type) {
+        Identifier id = SHADERS.get(type);
+        return id == null ? null : VeilRenderSystem.renderer().getShaderManager().getShader(id);
+    }
+
+    public static boolean usesVeilShader(RenderType type) {
+        return SHADERS.containsKey(type);
+    }
+
+    @org.jetbrains.annotations.ApiStatus.Internal
+    public static RenderType layered(List<RenderType> layers) {
+        RenderType first = layers.getFirst();
+        if (layers.size() > 1) ADDITIONAL_LAYERS.put(first, List.copyOf(layers.subList(1, layers.size())));
+        return first;
+    }
+
+    /** Returns the primary and additional render types in submission order. */
+    public static List<RenderType> getLayers(RenderType type) {
+        List<RenderType> additional = ADDITIONAL_LAYERS.get(type);
+        if (additional == null) return List.of(type);
+        return java.util.stream.Stream.concat(java.util.stream.Stream.of(type), additional.stream()).toList();
     }
 
     /**

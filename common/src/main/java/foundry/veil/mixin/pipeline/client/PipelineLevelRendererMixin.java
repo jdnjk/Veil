@@ -33,6 +33,7 @@ import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.profiling.Profiler;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.state.BlockState;
@@ -185,7 +186,7 @@ public abstract class PipelineLevelRendererMixin implements LevelRendererExtensi
         }
 
         if (renderType instanceof VeilRenderType.LayeredRenderType layeredRenderType) {
-            ProfilerFiller profiler = this.minecraft.getProfiler();
+            ProfilerFiller profiler = Profiler.get();
 
             this.veil$tempFrustum.set(frustum);
             this.veil$tempProjection.set(projection);
@@ -227,7 +228,7 @@ public abstract class PipelineLevelRendererMixin implements LevelRendererExtensi
                     }
 
                     if (chunkOffset != null) {
-                        BlockPos origin = section.getOrigin();
+                        BlockPos origin = section.getRenderOrigin();
                         chunkOffset.set((float) (origin.getX() - x), (float) (origin.getY() - y), (float) (origin.getZ() - z));
                         chunkOffset.upload();
                     }
@@ -275,7 +276,7 @@ public abstract class PipelineLevelRendererMixin implements LevelRendererExtensi
                         VertexBuffer vertexbuffer = buffers.get(j);
 
                         if (chunkOffset != null) {
-                            BlockPos origin = section.getOrigin();
+                            BlockPos origin = section.getRenderOrigin();
                             chunkOffset.set((float) (origin.getX() - x), (float) (origin.getY() - y), (float) (origin.getZ() - z));
                             chunkOffset.upload();
                         }

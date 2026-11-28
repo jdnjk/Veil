@@ -33,6 +33,7 @@ public final class VeilUniformBlock {
     private final Map<String, Integer> offsets;
     private ByteBuffer data;
     private int cursor;
+    private int blockAlignment = 16;
 
     public VeilUniformBlock() {
         this.offsets = new HashMap<>();
@@ -48,9 +49,23 @@ public final class VeilUniformBlock {
      */
     @ApiStatus.Internal
     public int declare(String name, int size) {
-        int offset = align(this.cursor);
+        return this.declare(name, size, VEC3_ALIGNMENT);
+    }
+
+    /**
+     * Declares a uniform of the specified size at the current end of the block.
+     *
+     * @param name      The name of the uniform
+     * @param size      The size of the uniform in bytes, already aligned for std140
+     * @param alignment The required byte alignment of the uniform
+     * @return The byte offset of the uniform
+     */
+    @ApiStatus.Internal
+    public int declare(String name, int size, int alignment) {
+        this.blockAlignment = Math.max(this.blockAlignment, alignment);
+        int offset = Math.ceilDiv(this.cursor, alignment) * alignment;
         this.cursor = offset + size;
-        this.ensureCapacity(this.cursor);
+        this.ensureCapacity(this.size());
         this.offsets.put(name, offset);
         return offset;
     }
@@ -107,9 +122,9 @@ public final class VeilUniformBlock {
         int offset = this.requireOffset(name);
         for (int column = 0; column < 3; column++) {
             int base = offset + column * 16;
-            this.data.putFloat(base, value.getColumn(column, new Vector3f()).x);
-            this.data.putFloat(base + 4, value.getColumn(column, new Vector3f()).y);
-            this.data.putFloat(base + 8, value.getColumn(column, new Vector3f()).z);
+            this.data.putFloat(base, value.get(column, 0));
+            this.data.putFloat(base + 4, value.get(column, 1));
+            this.data.putFloat(base + 8, value.get(column, 2));
             this.data.putFloat(base + 12, 0.0F);
         }
     }
@@ -129,7 +144,7 @@ public final class VeilUniformBlock {
      * @return The size of the block in bytes
      */
     public int size() {
-        return this.cursor;
+        return Math.ceilDiv(this.cursor, this.blockAlignment) * this.blockAlignment;
     }
 
     /**
@@ -139,7 +154,15 @@ public final class VeilUniformBlock {
         ByteBuffer view = this.data.duplicate().order(ByteOrder.nativeOrder());
         view.position(0);
         view.limit(this.size());
-        return view.asReadOnlyBuffer();
+        return view.asReadOnlyBuffer().order(this.data.order());
+    }
+
+    /**
+     * @return The internal buffer of this block, for writing already laid out std140 data
+     */
+    @ApiStatus.Internal
+    public ByteBuffer writableData() {
+        return this.data;
     }
 
     /**
@@ -148,6 +171,7 @@ public final class VeilUniformBlock {
     public void clear() {
         this.offsets.clear();
         this.cursor = 0;
+        this.blockAlignment = 16;
         this.data.clear();
     }
 

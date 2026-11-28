@@ -1,7 +1,7 @@
 package foundry.veil.impl.client.render.light;
 
-import com.mojang.renderpearl.backend.opengl.Uniform;
-import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.blaze3d.vertex.*;
 import foundry.veil.Veil;
 import foundry.veil.api.client.color.Colorc;
@@ -14,7 +14,6 @@ import foundry.veil.api.client.render.light.renderer.LightTypeRenderer;
 import foundry.veil.api.client.render.rendertype.VeilRenderType;
 import foundry.veil.api.client.render.vertex.VertexArray;
 import net.minecraft.client.renderer.rendertype.RenderType;
-import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.ApiStatus;
 import org.joml.Vector3f;
@@ -39,15 +38,11 @@ public class DirectionalLightRenderer implements DDALightRenderer<DirectionalLig
         this.lights = new LinkedList<>();
 
         this.vertexArray = VertexArray.create();
-        this.vertexArray.upload(createMesh(), VertexArray.DrawUsage.STATIC);
-        VertexArray.unbind();
-    }
-
-    private static MeshData createMesh() {
-        Tesselator tesselator = RenderSystem.renderThreadTesselator();
-        BufferBuilder bufferBuilder = tesselator.begin(VertexFormat.Mode.TRIANGLE_STRIP, DefaultVertexFormat.POSITION);
-        LightTypeRenderer.createQuad(bufferBuilder);
-        return bufferBuilder.buildOrThrow();
+        try (var storage = new ByteBufferBuilder(64)) {
+            var builder = new BufferBuilder(storage, PrimitiveTopology.TRIANGLES, DefaultVertexFormat.POSITION);
+            builder.addVertex(-1, -1, 0); builder.addVertex(3, -1, 0); builder.addVertex(-1, 3, 0);
+            this.vertexArray.upload(builder.buildOrThrow(), VertexArray.DrawUsage.STATIC);
+        }
     }
 
     @Override
@@ -81,49 +76,15 @@ public class DirectionalLightRenderer implements DDALightRenderer<DirectionalLig
             return;
         }
 
-        this.vertexArray.bind();
-        this.vertexArray.setup(renderType);
-        this.render();
-        this.vertexArray.clear(renderType);
-        if (renderType instanceof VeilRenderType.LayeredRenderType layeredRenderType) {
-            for (RenderType layer : layeredRenderType.getLayers()) {
-                this.vertexArray.setup(layer);
-                this.render();
-                this.vertexArray.clear(layer);
-            }
-        }
-    }
-
-    private void render() {
-        ShaderInstance shader = RenderSystem.getShader();
-        if (shader == null) {
-            return;
-        }
-
         for (LightHandle handle : this.lights) {
             DirectionalLightData light = handle.getLightData();
-
-            Uniform lightColorUniform = shader.getUniform("LightColor");
-            if (lightColorUniform != null) {
-                Colorc lightColor = light.getColor();
+            this.vertexArray.drawInstancedWithRenderType(renderType, 1, shader -> {
+                Colorc color = light.getColor();
                 float brightness = light.getBrightness();
-                lightColorUniform.set(lightColor.red() * brightness, lightColor.green() * brightness, lightColor.blue() * brightness);
-                lightColorUniform.upload();
-            }
-
-            Uniform lightDirection = shader.getUniform("LightDirection");
-            if (lightDirection != null) {
-                lightDirection.set(light.getDirection().normalize(DIRECTION));
-                lightDirection.upload();
-            }
-
-            Uniform occluded = shader.getUniform("Occluded");
-            if (occluded != null) {
-                occluded.set(light.isOcclusionEnabled() ? 1f : 0f);
-                occluded.upload();
-            }
-
-            this.vertexArray.draw();
+                shader.getUniformSafe("LightColor").setVector(color.red() * brightness, color.green() * brightness, color.blue() * brightness);
+                shader.getUniformSafe("LightDirection").setVector(light.getDirection().normalize(DIRECTION));
+                shader.getUniformSafe("Occluded").setFloat(light.isOcclusionEnabled() ? 1F : 0F);
+            });
         }
     }
 
@@ -144,16 +105,9 @@ public class DirectionalLightRenderer implements DDALightRenderer<DirectionalLig
     }
 
     @Override
-    public void uploadVoxelGridUniforms(int voxelGridTexture, Vector3fc voxelGridOrigin) {
-        RenderType renderType = VeilRenderType.get(RENDER_TYPE);
-        if (renderType == null) {
-            return;
-        }
-
-        Identifier veilShaderId = VeilRenderType.getShards(renderType).veilShaderId();
-        if (veilShaderId != null) {
-            DDALightRenderer.uploadVoxelGridUniforms(veilShaderId, voxelGridTexture, voxelGridOrigin);
-        }
+    public void uploadVoxelGridUniforms(GpuTextureView texture, Vector3fc origin) {
+        RenderType type = VeilRenderType.get(RENDER_TYPE);
+        if (type != null) DDALightRenderer.uploadVoxelGridUniforms(VeilRenderType.getShader(type), texture, origin);
     }
 
     private class LightHandle implements LightRenderHandle<DirectionalLightData> {

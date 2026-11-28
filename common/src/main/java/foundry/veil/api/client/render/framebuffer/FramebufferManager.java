@@ -1,12 +1,10 @@
 package foundry.veil.api.client.render.framebuffer;
 
 import com.mojang.blaze3d.platform.Window;
-import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import foundry.veil.Veil;
 import foundry.veil.api.CodecReloadListener;
-import foundry.veil.api.client.render.ext.VeilDebug;
 import gg.moonflower.molangcompiler.api.MolangEnvironment;
 import gg.moonflower.molangcompiler.api.MolangRuntime;
 import it.unimi.dsi.fastutil.objects.Object2ObjectArrayMap;
@@ -26,8 +24,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
-
-import static org.lwjgl.opengl.GL30C.GL_FRAMEBUFFER;
 
 /**
  * <p>Manages all framebuffers and custom definitions specified in files.
@@ -60,6 +56,7 @@ public class FramebufferManager extends CodecReloadListener<FramebufferDefinitio
     private final Map<Identifier, AdvancedFbo> framebuffersView;
     private final Set<Identifier> screenFramebuffers;
     private final Set<Identifier> manualFramebuffers;
+    private final Set<Identifier> autoClearFramebuffers = new ObjectArraySet<>();
 
     /**
      * Creates a new instance of the framebuffer manager.
@@ -78,16 +75,20 @@ public class FramebufferManager extends CodecReloadListener<FramebufferDefinitio
             AdvancedFbo fbo = definition.createBuilder(runtime)
                     .setDebugLabel(name.toString())
                     .build(true);
-            fbo.clear();
+            try {
+                fbo.clear();
+            } catch (RuntimeException | Error e) {
+                fbo.free();
+                throw e;
+            }
             AdvancedFbo old = this.framebuffers.put(name, fbo);
-            VeilDebug.get().objectLabel(GL_FRAMEBUFFER, fbo.getId(), "Framebuffer " + name);
-            if (old != null) {
+            if (old != null && !this.manualFramebuffers.remove(name)) {
                 old.free();
             }
-            if (!definition.autoClear()) {
-                this.manualFramebuffers.add(name);
+            if (definition.autoClear()) {
+                this.autoClearFramebuffers.add(name);
             } else {
-                this.manualFramebuffers.remove(name);
+                this.autoClearFramebuffers.remove(name);
             }
         } catch (Exception e) {
             Veil.LOGGER.error("Failed to initialize framebuffer: {}", name, e);
@@ -111,18 +112,9 @@ public class FramebufferManager extends CodecReloadListener<FramebufferDefinitio
 
     @ApiStatus.Internal
     public void clear() {
-        if (this.framebuffers.size() == this.manualFramebuffers.size()) {
-            return;
+        for (Identifier name : this.autoClearFramebuffers) {
+            this.framebuffers.get(name).clear();
         }
-
-        VeilDebug debug = VeilDebug.get();
-        debug.pushDebugGroup("Veil Clear Framebuffers");
-        this.framebuffers.forEach((name, fbo) -> {
-            if (!this.manualFramebuffers.contains(name)) {
-                fbo.clear();
-            }
-        });
-        debug.popDebugGroup();
     }
 
     /**
@@ -138,7 +130,6 @@ public class FramebufferManager extends CodecReloadListener<FramebufferDefinitio
                 .setQuery("screen_height", window.getHeight())
                 .create();
 
-        RenderSystem.clearColor(0.0F, 0.0F, 0.0F, 0.0F);
         this.framebufferDefinitions.put(name, definition);
         this.initFramebuffer(name, definition, runtime);
         if (!definition.width().isConstant() || !definition.height().isConstant()) {
@@ -146,7 +137,6 @@ public class FramebufferManager extends CodecReloadListener<FramebufferDefinitio
         } else {
             this.screenFramebuffers.remove(name);
         }
-        AdvancedFbo.unbind();
     }
 
     /**
@@ -166,7 +156,7 @@ public class FramebufferManager extends CodecReloadListener<FramebufferDefinitio
         }
 
         this.framebuffers.put(name, fbo);
-        VeilDebug.get().objectLabel(GL_FRAMEBUFFER, fbo.getId(), "Framebuffer " + name);
+        this.autoClearFramebuffers.remove(name);
     }
 
     /**
@@ -238,6 +228,7 @@ public class FramebufferManager extends CodecReloadListener<FramebufferDefinitio
         this.framebuffers.values().forEach(AdvancedFbo::free);
         this.framebuffers.clear();
         this.manualFramebuffers.clear();
+        this.autoClearFramebuffers.clear();
         this.screenFramebuffers.clear();
     }
 }

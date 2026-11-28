@@ -65,17 +65,17 @@ public class LightInspector extends SingleWindowInspector {
             this.selectedTab = this.lightTypes.getFirst();
         }
 
-        LightTypeRegistry.LightType<?> lightType = LightTypeRegistry.REGISTRY.get(this.selectedTab);
+        LightTypeRegistry.LightType<?> lightType = LightTypeRegistry.REGISTRY.getValue(this.selectedTab);
         ImGui.beginDisabled(lightType == null || lightType.debugLightFactory() == null);
         if (ImGui.button(ADD.getString()) && lightType != null && lightType.debugLightFactory() != null) {
             LightTypeRegistry.DebugLightFactory factory = lightType.debugLightFactory();
             Minecraft client = Minecraft.getInstance();
-            Camera mainCamera = client.gameRenderer.getMainCamera();
+            Camera mainCamera = client.gameRenderer.mainCamera();
             lightRenderer.addLight(factory.createDebugLight(client.level, mainCamera));
         }
         ImGui.endDisabled();
         if (ImGui.isItemHovered(ImGuiHoveredFlags.None)) {
-            VeilImGuiUtil.setTooltip(Component.translatable("inspector.veil.light.button.add.desc", this.selectedTab.location().toString()));
+            VeilImGuiUtil.setTooltip(Component.translatable("inspector.veil.light.button.add.desc", this.selectedTab.identifier().toString()));
         }
 
         ImGui.sameLine();
@@ -88,7 +88,7 @@ public class LightInspector extends SingleWindowInspector {
         }
         ImGui.endDisabled();
         if (ImGui.isItemHovered(ImGuiHoveredFlags.None)) {
-            VeilImGuiUtil.setTooltip(Component.translatable("inspector.veil.light.button.remove.desc", this.selectedTab.location().toString()));
+            VeilImGuiUtil.setTooltip(Component.translatable("inspector.veil.light.button.remove.desc", this.selectedTab.identifier().toString()));
         }
 
         ImGui.sameLine();
@@ -101,11 +101,11 @@ public class LightInspector extends SingleWindowInspector {
 
         ImGui.beginTabBar("##lights");
         for (ResourceKey<LightTypeRegistry.LightType<?>> key : this.lightTypes) {
-            Identifier id = key.location();
+            Identifier id = key.identifier();
             if (ImGui.beginTabItem(id.toString())) {
                 this.selectedTab = key;
                 int i = 0;
-                List<? extends LightRenderHandle<?>> lightData = List.copyOf(lightRenderer.getLights(LightTypeRegistry.REGISTRY.get(key)));
+                List<? extends LightRenderHandle<?>> lightData = List.copyOf(lightRenderer.getLights(LightTypeRegistry.REGISTRY.getValue(key)));
                 for (LightRenderHandle<?> handle : lightData) {
                     ImGui.pushID("light" + i);
                     renderLightComponents(handle);
@@ -122,7 +122,7 @@ public class LightInspector extends SingleWindowInspector {
     public void onShow() {
         super.onShow();
         this.lightTypes.clear();
-        this.lightTypes.addAll(LightTypeRegistry.REGISTRY.registryKeySet().stream().sorted(Comparator.comparing(ResourceKey::location)).toList());
+        this.lightTypes.addAll(LightTypeRegistry.REGISTRY.registryKeySet().stream().sorted(Comparator.comparing(ResourceKey::identifier)).toList());
     }
 
     private static void renderLightComponents(LightRenderHandle<?> handle) {
@@ -156,7 +156,7 @@ public class LightInspector extends SingleWindowInspector {
         }
 
         if (ImGui.button(SET_POSITION.getString())) {
-            lightData.setTo(Minecraft.getInstance().gameRenderer.getMainCamera());
+            lightData.setTo(Minecraft.getInstance().gameRenderer.mainCamera());
         }
 
         ImGui.newLine();

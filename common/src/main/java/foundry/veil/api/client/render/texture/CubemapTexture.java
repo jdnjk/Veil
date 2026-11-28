@@ -36,7 +36,7 @@ public abstract class CubemapTexture extends AbstractTexture implements Abstract
 
     @Override
     public void setFilter(boolean blur, boolean mipmap) {
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         this.blur = blur;
         this.mipmap = mipmap;
         int minFilter;
@@ -62,7 +62,7 @@ public abstract class CubemapTexture extends AbstractTexture implements Abstract
 
     @Override
     public int getId() {
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         if (this.id == -1) {
             this.id = VeilRenderSystem.createTextures(GL_TEXTURE_CUBE_MAP);
         }

@@ -1,5 +1,6 @@
 package foundry.veil.api.client.render.vertex;
 
+import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
 import com.mojang.renderpearl.api.vertex.VertexFormatElement;
 import foundry.veil.api.client.render.VeilRenderSystem;
@@ -69,28 +70,30 @@ public interface VertexArrayBuilder {
      * @param format         The format to apply
      */
     default VertexArrayBuilder applyFrom(int bufferIndex, int buffer, int attributeStart, VertexFormat format) {
-        this.defineVertexBuffer(bufferIndex, buffer, 0, format.getVertexSize(), 0);
+        this.defineVertexBuffer(bufferIndex, buffer, 0, format.getVertexSize(), format.getStepRate());
         List<VertexFormatElement> elements = format.getElements();
         for (int i = 0; i < elements.size(); i++) {
             VertexFormatElement element = elements.get(i);
-            VertexFormatElement.Usage usage = element.usage();
+            GpuFormat.ComponentType componentType = element.format().componentType();
+            int size = element.format().componentCount();
+            DataType type = DataType.fromComponentType(componentType);
 
-            if (usage == VertexFormatElement.Usage.UV && element.type() != VertexFormatElement.Type.FLOAT) {
+            if (DataType.isInteger(componentType)) {
                 this.setVertexIAttribute(
                         attributeStart + i,
                         bufferIndex,
-                        element.count(),
-                        DataType.fromType(element.type()),
-                        format.getOffset(element)
+                        size,
+                        type,
+                        element.offset()
                 );
             } else {
                 this.setVertexAttribute(
                         attributeStart + i,
                         bufferIndex,
-                        element.count(),
-                        DataType.fromType(element.type()),
-                        usage == VertexFormatElement.Usage.NORMAL || usage == VertexFormatElement.Usage.COLOR,
-                        format.getOffset(element)
+                        size,
+                        type,
+                        DataType.isNormalized(componentType),
+                        element.offset()
                 );
             }
         }
@@ -222,19 +225,58 @@ public interface VertexArrayBuilder {
         }
 
         /**
-         * Converts a Mojang type to this type.
+         * Converts a Mojang component type to this type.
+         *
          * @param type The type to convert
          * @return The associated type
+         * @since 4.5.0
          */
-        public static DataType fromType(VertexFormatElement.Type type) {
+        public static DataType fromComponentType(GpuFormat.ComponentType type) {
             return switch (type) {
-                case FLOAT -> FLOAT;
-                case UBYTE -> UNSIGNED_BYTE;
-                case BYTE -> BYTE;
-                case USHORT -> UNSIGNED_SHORT;
-                case SHORT -> SHORT;
-                case UINT -> UNSIGNED_INT;
-                case INT -> INT;
+                case UNORM_8, UINT_8, OPAQUE_8 -> UNSIGNED_BYTE;
+                case SNORM_8, SINT_8 -> BYTE;
+                case UNORM_16, UINT_16, OPAQUE_16 -> UNSIGNED_SHORT;
+                case SNORM_16, SINT_16 -> SHORT;
+                case FLOAT_16 -> HALF_FLOAT;
+                case UINT_32, OPAQUE_32 -> UNSIGNED_INT;
+                case SINT_32 -> INT;
+                case FLOAT_32 -> FLOAT;
+                case OPAQUE_64 -> UNSIGNED_INT64_ARB;
+            };
+        }
+
+        /**
+         * Converts a Mojang format to this type.
+         *
+         * @param format The format to convert
+         * @return The associated type
+         * @since 4.5.0
+         */
+        public static DataType fromGpuFormat(GpuFormat format) {
+            return fromComponentType(format.componentType());
+        }
+
+        /**
+         * @param type The component type to check
+         * @return Whether the data should be uploaded as an integer vertex attribute
+         * @since 4.5.0
+         */
+        public static boolean isInteger(GpuFormat.ComponentType type) {
+            return switch (type) {
+                case UINT_8, SINT_8, UINT_16, SINT_16, UINT_32, SINT_32 -> true;
+                default -> false;
+            };
+        }
+
+        /**
+         * @param type The component type to check
+         * @return Whether the data is stored as a normalized value
+         * @since 4.5.0
+         */
+        public static boolean isNormalized(GpuFormat.ComponentType type) {
+            return switch (type) {
+                case UNORM_8, SNORM_8, UNORM_16, SNORM_16 -> true;
+                default -> false;
             };
         }
     }

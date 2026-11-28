@@ -8,15 +8,13 @@ import foundry.veil.api.quasar.data.module.ModuleType;
 import foundry.veil.api.quasar.data.module.ParticleModuleData;
 import foundry.veil.api.quasar.particle.ParticleEmitter;
 import foundry.veil.api.resource.VeilDynamicRegistry;
-import foundry.veil.impl.flare.FlareManager;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.RegistryDataLoader;
+import net.minecraft.resources.RegistryValidator;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.packs.resources.PreparableReloadListener;
-import net.minecraft.server.packs.resources.ResourceManager;
-import net.minecraft.util.profiling.ProfilerFiller;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
@@ -33,15 +31,15 @@ public final class QuasarParticles {
     public static final ResourceKey<Registry<EmitterShapeSettings>> EMITTER_SHAPE_SETTINGS = createRegistryKey("quasar/modules/emitter/shape");
     public static final ResourceKey<Registry<ParticleEmitterData>> EMITTER = createRegistryKey("quasar/emitters");
 
-    private static final SuggestionProvider<?> EMITTER_SUGGESTION_PROVIDER = (unused, builder) -> registryAccess().registry(EMITTER).map(registry -> SharedSuggestionProvider.suggestResource(registry.keySet(), builder)).orElseGet(Suggestions::empty);
+    private static final SuggestionProvider<?> EMITTER_SUGGESTION_PROVIDER = (unused, builder) -> registryAccess().lookup(EMITTER).map(registry -> SharedSuggestionProvider.suggestResource(registry.keySet(), builder)).orElseGet(Suggestions::empty);
     private static final List<RegistryDataLoader.RegistryData<?>> REGISTRIES = List.of(
-            new RegistryDataLoader.RegistryData<>(MODULES, ParticleModuleData.DIRECT_CODEC, false),
-            new RegistryDataLoader.RegistryData<>(PARTICLE_DATA, QuasarParticleData.DIRECT_CODEC, false),
-            new RegistryDataLoader.RegistryData<>(PARTICLE_SETTINGS, ParticleSettings.DIRECT_CODEC, false),
-            new RegistryDataLoader.RegistryData<>(EMITTER_SHAPE_SETTINGS, EmitterShapeSettings.DIRECT_CODEC, false),
-            new RegistryDataLoader.RegistryData<>(EMITTER, ParticleEmitterData.DIRECT_CODEC, false)
+            new RegistryDataLoader.RegistryData<>(MODULES, ParticleModuleData.DIRECT_CODEC, RegistryValidator.none()),
+            new RegistryDataLoader.RegistryData<>(PARTICLE_DATA, QuasarParticleData.DIRECT_CODEC, RegistryValidator.none()),
+            new RegistryDataLoader.RegistryData<>(PARTICLE_SETTINGS, ParticleSettings.DIRECT_CODEC, RegistryValidator.none()),
+            new RegistryDataLoader.RegistryData<>(EMITTER_SHAPE_SETTINGS, EmitterShapeSettings.DIRECT_CODEC, RegistryValidator.none()),
+            new RegistryDataLoader.RegistryData<>(EMITTER, ParticleEmitterData.DIRECT_CODEC, RegistryValidator.none())
     );
-    private static RegistryAccess registryAccess = RegistryAccess.EMPTY;
+    private static RegistryAccess registryAccess = VeilDynamicRegistry.emptyRegistries(REGISTRIES);
 
     private QuasarParticles() {
     }
@@ -73,19 +71,22 @@ public final class QuasarParticles {
         }
 
         @Override
-        public @NotNull CompletableFuture<Void> reload(PreparationBarrier preparationBarrier, @NotNull ResourceManager resourceManager, @NotNull ProfilerFiller preparationsProfiler, @NotNull ProfilerFiller reloadProfiler, @NotNull Executor backgroundExecutor, @NotNull Executor gameExecutor) {
-            return VeilDynamicRegistry.loadRegistries(resourceManager, REGISTRIES, backgroundExecutor)
+        public @NotNull CompletableFuture<Void> reload(SharedState state, Executor backgroundExecutor, PreparationBarrier preparationBarrier, Executor gameExecutor) {
+            return VeilDynamicRegistry.loadRegistries(state.resourceManager(), REGISTRIES, backgroundExecutor)
                     .thenCompose(preparationBarrier::wait)
                     .thenAcceptAsync(data -> {
-                        registryAccess = data.registryAccess();
-                        ParticleEmitter.clearErrors();
-
                         String msg = VeilDynamicRegistry.printErrors(data.errors());
                         if (msg != null) {
                             Veil.LOGGER.error("Quasar registry loading errors:{}", msg);
                         }
 
-                        Registry<ParticleModuleData> modulesRegistry = registryAccess.registryOrThrow(MODULES);
+                        if (data.registryAccess() == RegistryAccess.EMPTY) {
+                            Veil.LOGGER.warn("Keeping previous Quasar registries");
+                            return;
+                        }
+                        registryAccess = data.registryAccess();
+                        ParticleEmitter.clearErrors();
+                        Registry<ParticleModuleData> modulesRegistry = registryAccess.lookupOrThrow(MODULES);
                         for (Map.Entry<ResourceKey<ParticleModuleData>, ParticleModuleData> entry : modulesRegistry.entrySet()) {
                             ParticleModuleData moduleData = entry.getValue();
                             ModuleType.DeprecationStatus status = moduleData.getType().deprecationStatus();
@@ -98,7 +99,7 @@ public final class QuasarParticles {
                             }
                         }
 
-                        Veil.LOGGER.info("Loaded {} quasar particles", registryAccess.registryOrThrow(EMITTER).size());
+                        Veil.LOGGER.info("Loaded {} quasar particles", registryAccess.lookupOrThrow(EMITTER).size());
                         VeilRenderSystem.renderer().getParticleManager().clear();
                     }, gameExecutor);
         }

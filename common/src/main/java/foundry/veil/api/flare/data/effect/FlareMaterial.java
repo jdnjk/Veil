@@ -8,13 +8,14 @@ import foundry.veil.api.client.property.ModelProperty;
 import foundry.veil.api.client.property.Property;
 import foundry.veil.api.client.property.properties.FloatProperty;
 import foundry.veil.api.client.property.properties.RandomFloatProperty;
+import foundry.veil.api.client.property.properties.Sampler2DProperty;
 import foundry.veil.api.client.registry.PropertyRegistry;
+import foundry.veil.api.client.render.shader.program.ShaderProgram;
 import foundry.veil.api.flare.EffectHost;
 import foundry.veil.api.flare.modifier.PropertyModifier;
 import foundry.veil.api.util.CodecUtil;
 import it.unimi.dsi.fastutil.objects.Object2ObjectArrayMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
-import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
@@ -57,7 +58,7 @@ public final class FlareMaterial {
         this.properties = new Object2ObjectArrayMap<>(properties);
     }
     
-    public void applyProperties(EffectHost host, @Nullable ShaderInstance shader, Map<String, List<PropertyModifier<?>>> modifiers) {
+    public void applyProperties(EffectHost host, @Nullable ShaderProgram shader, Map<String, List<PropertyModifier<?>>> modifiers) {
         if (shader == null || this.properties.isEmpty()) {
             return;
         }
@@ -81,7 +82,7 @@ public final class FlareMaterial {
         }
     }
     
-    public void resetProperties(EffectHost host, @Nullable ShaderInstance shader) {
+    public void resetProperties(EffectHost host, @Nullable ShaderProgram shader) {
         if (shader == null) {
             return;
         }
@@ -90,6 +91,7 @@ public final class FlareMaterial {
             if (property.getClass().getAnnotation(ModelProperty.class) != null) {
                 continue;
             }
+            if (property instanceof Sampler2DProperty) shader.removeTexture(entry.getKey());
             property.resetOverrideValue();
         }
     }

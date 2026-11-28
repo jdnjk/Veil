@@ -9,8 +9,8 @@ import foundry.veil.api.quasar.data.module.ParticleModuleData;
 import foundry.veil.api.quasar.emitters.module.update.FaceVelocityModule;
 import net.minecraft.client.Camera;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.LightTexture;
-import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.util.LightCoordsUtil;
+import foundry.veil.api.client.render.CachedBufferSource;
 import net.minecraft.core.Holder;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
@@ -154,7 +154,7 @@ public class ParticleEmitter {
         for (Holder<ParticleModuleData> module : allModules) {
             if (!module.isBound()) {
                 if (REPORTED_MODULES.add(module)) {
-                    Veil.LOGGER.error("Unknown module: {}", (module instanceof Holder.Reference<ParticleModuleData> ref ? ref.key().location() : module.getClass().getName()));
+                    Veil.LOGGER.error("Unknown module: {}", (module instanceof Holder.Reference<ParticleModuleData> ref ? ref.key().identifier() : module.getClass().getName()));
                 }
                 continue;
             }
@@ -224,7 +224,7 @@ public class ParticleEmitter {
 
     // TODO move to renderer
     @ApiStatus.Internal
-    public void render(MatrixStack matrixStack, MultiBufferSource bufferSource, Camera camera, float partialTicks) {
+    public void render(MatrixStack matrixStack, CachedBufferSource bufferSource, Camera camera, float partialTicks) {
         if (this.particles.isEmpty()) {
             return;
         }
@@ -234,14 +234,14 @@ public class ParticleEmitter {
             return;
         }
 
-        Vec3 projectedView = camera.getPosition();
+        Vec3 projectedView = camera.position();
 
         for (QuasarParticle particle : this.particles) {
             RenderData renderData = particle.getRenderData();
 
             particle.render(partialTicks);
 
-            renderData.renderTrails(matrixStack, bufferSource, projectedView, LightTexture.FULL_BRIGHT, partialTicks);
+            renderData.renderTrails(matrixStack, bufferSource, projectedView, LightCoordsUtil.FULL_BRIGHT, partialTicks);
         }
         renderStyle.render(this.particles, camera);
 

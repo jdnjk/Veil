@@ -1,5 +1,9 @@
 package foundry.veil.api.client.render.post;
 
+import com.mojang.renderpearl.api.pipeline.CompareOp;
+import com.mojang.renderpearl.api.pipeline.DepthStencilState;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.serialization.Codec;
 import foundry.veil.api.client.registry.PostPipelineStageRegistry;
 import foundry.veil.api.client.render.VeilRenderSystem;
@@ -102,15 +106,16 @@ public interface PostPipeline extends UniformAccess, NativeResource {
     @ApiStatus.NonExtendable
     interface Context extends ShaderTextureSource.Context {
 
-        /**
-         * Binds a named sampler id. All samplers can be applied with {@link #applySamplers(TextureUniformAccess)} for adding them to shaders.
-         *
-         * @param name      The name of the sampler
-         * @param textureId The id of the texture to bind
-         * @param samplerId The id of the sampler to bind
-         * @since 3.6.0
-         */
-        void setTexture(CharSequence name, int target, int textureId, int samplerId);
+        int colorWriteMask();
+
+        @Nullable DepthStencilState depthState();
+
+        void setWriteMask(int color, boolean depth);
+
+        void setDepthFunction(CompareOp function);
+
+        /** Adds a borrowed texture and sampler for this post run, or clears the binding if unavailable. */
+        void setTexture(CharSequence name, @Nullable GpuTextureView texture, @Nullable GpuSampler sampler);
 
         /**
          * Sets a framebuffer to a name. This allows post stages to create new framebuffers that can be accessed later on.

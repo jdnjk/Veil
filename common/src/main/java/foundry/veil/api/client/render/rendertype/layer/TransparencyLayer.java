@@ -13,7 +13,7 @@ public record TransparencyLayer(LayerTemplateValue<BlendState> mode) implements 
 
     @Override
     public void addShard(VeilRenderTypeBuilder builder, Object... params) {
-        builder.transparency(this.mode.parse(params));
+        builder.transparency(this.mode.parse(params).transparency());
     }
 
     @Override

@@ -33,7 +33,7 @@ import net.minecraft.IdentifierException;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.MultiBufferSource;
+import foundry.veil.api.client.render.CachedBufferSource;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.core.Holder;
 import net.minecraft.network.chat.ClickEvent;
@@ -209,10 +209,10 @@ public class ParticleEditorInspector extends SingleWindowInspector {
             ImGui.setNextWindowSizeConstraints(300, 300, Float.MAX_VALUE, Float.MAX_VALUE);
             if (ImGui.begin("Load Emitter", this.loadWindowOpen, ImGuiWindowFlags.NoSavedSettings)) {
                 if (ImGui.beginListBox("Emitters")) {
-                    Set<Identifier> emitterLocations = QuasarParticles.registryAccess().registry(QuasarParticles.EMITTER).get().keySet();
+                    Set<Identifier> emitterLocations = QuasarParticles.registryAccess().lookup(QuasarParticles.EMITTER).get().keySet();
                     for (Identifier emitter : emitterLocations) {
                         if (ImGui.selectable(emitter.toString())) {
-                            this.createEmitterFromData(QuasarParticles.registryAccess().registry(QuasarParticles.EMITTER).get().get(emitter));
+                            this.createEmitterFromData(QuasarParticles.registryAccess().lookup(QuasarParticles.EMITTER).get().getValue(emitter));
                             this.loadWindowOpen.set(false);
                         }
                     }
@@ -261,8 +261,8 @@ public class ParticleEditorInspector extends SingleWindowInspector {
         } else {
             if (ImGui.button("Move to view")) {
                 emitter.setAttachedEntity(null);
-                Camera camera = Minecraft.getInstance().gameRenderer.getMainCamera();
-                emitter.setPosition(camera.getPosition().add(new Vec3(camera.getLookVector()).scale(4)));
+                Camera camera = Minecraft.getInstance().gameRenderer.mainCamera();
+                emitter.setPosition(camera.position().add(new Vec3(camera.forwardVector()).scale(4)));
             }
         }
 
@@ -348,7 +348,7 @@ public class ParticleEditorInspector extends SingleWindowInspector {
             ImInt selectedShape = new ImInt();
             for (Map.Entry<ResourceKey<EmitterShape>, EmitterShape> e : EmitterShapeRegistry.REGISTRY.entrySet()) {
                 if (e.getValue().getClass() == shapeSettings.shape().getClass()) {
-                    selectedShape.set(this.shapeKeys.indexOf(e.getKey().location().toString()));
+                    selectedShape.set(this.shapeKeys.indexOf(e.getKey().identifier().toString()));
                 }
             }
 
@@ -490,7 +490,7 @@ public class ParticleEditorInspector extends SingleWindowInspector {
         ImInt selectedRenderStyle = new ImInt();
         for (Map.Entry<ResourceKey<RenderStyle>, RenderStyle> e : RenderStyleRegistry.REGISTRY.entrySet()) {
             if (e.getValue().getClass() == data.renderStyle().getClass()) {
-                selectedRenderStyle.set(this.renderStyleKeys.indexOf(e.getKey().location().toString()));
+                selectedRenderStyle.set(this.renderStyleKeys.indexOf(e.getKey().identifier().toString()));
             }
         }
 
@@ -624,24 +624,24 @@ public class ParticleEditorInspector extends SingleWindowInspector {
 
         try {
             this.writePrettyPrintedJson(result, baseQuasarPath.resolve("emitters").toString(), filename);
-            Minecraft.getInstance().gui.getChat().addMessage(Component.literal("Saved emitter to quasar/emitters/" + filename + ".json").withStyle(s -> s.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, baseQuasarPath.resolve("emitters").toAbsolutePath().toString()))));
+            Minecraft.getInstance().gui.hud.getChat().addMessage(Component.literal("Saved emitter to quasar/emitters/" + filename + ".json").withStyle(s -> s.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, baseQuasarPath.resolve("emitters").toAbsolutePath().toString()))));
 
             if (this.saveSeparateShape.get()) {
                 this.writePrettyPrintedJson(EmitterShapeSettings.DIRECT_CODEC.listOf().encodeStart(JsonOps.INSTANCE, data.emitterSettings().emitterShapeSettings()).getOrThrow(), baseQuasarPath.resolve("modules/emitter/shape").toString(), filename);
-                Minecraft.getInstance().gui.getChat().addMessage(Component.literal("Saved emitter shape to quasar/modules/emitter/shape/" + filename + ".json").withStyle(s -> s.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, baseQuasarPath.resolve("modules/emitter/shape").toAbsolutePath().toString()))));
+                Minecraft.getInstance().gui.hud.getChat().addMessage(Component.literal("Saved emitter shape to quasar/modules/emitter/shape/" + filename + ".json").withStyle(s -> s.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, baseQuasarPath.resolve("modules/emitter/shape").toAbsolutePath().toString()))));
             }
 
             if (this.saveSeparateSettings.get()) {
                 this.writePrettyPrintedJson(ParticleSettings.DIRECT_CODEC.encodeStart(JsonOps.INSTANCE, data.emitterSettings().particleSettings()).getOrThrow(), baseQuasarPath.resolve("modules/emitter/particle").toString(), filename);
-                Minecraft.getInstance().gui.getChat().addMessage(Component.literal("Saved emitter particle settings to quasar/modules/emitter/particle/" + filename + ".json").withStyle(s -> s.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, baseQuasarPath.resolve("modules/emitter/particle").toAbsolutePath().toString()))));
+                Minecraft.getInstance().gui.hud.getChat().addMessage(Component.literal("Saved emitter particle settings to quasar/modules/emitter/particle/" + filename + ".json").withStyle(s -> s.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, baseQuasarPath.resolve("modules/emitter/particle").toAbsolutePath().toString()))));
             }
 
             if (this.saveSeparateData.get()) {
                 this.writePrettyPrintedJson(QuasarParticleData.DIRECT_CODEC.encodeStart(JsonOps.INSTANCE, data.particleData()).getOrThrow(), baseQuasarPath.resolve("modules/particle_data").toString(), filename);
-                Minecraft.getInstance().gui.getChat().addMessage(Component.literal("Saved emitter particle data to quasar/modules/particle_data/" + filename + ".json").withStyle(s -> s.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, baseQuasarPath.resolve("modules/particle_data").toAbsolutePath().toString()))));
+                Minecraft.getInstance().gui.hud.getChat().addMessage(Component.literal("Saved emitter particle data to quasar/modules/particle_data/" + filename + ".json").withStyle(s -> s.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, baseQuasarPath.resolve("modules/particle_data").toAbsolutePath().toString()))));
             }
         } catch (IOException e) {
-            Minecraft.getInstance().gui.getChat().addMessage(Component.literal("Failed to save emitter! Check logs for details.").withStyle(ChatFormatting.RED));
+            Minecraft.getInstance().gui.hud.getChat().addMessage(Component.literal("Failed to save emitter! Check logs for details.").withStyle(ChatFormatting.RED));
             e.printStackTrace();
         }
     }
@@ -671,7 +671,7 @@ public class ParticleEditorInspector extends SingleWindowInspector {
         if (hitResult != null && hitResult.getType() != HitResult.Type.MISS) {
             position = hitResult.getLocation();
         } else {
-            position = new Vec3(Minecraft.getInstance().gameRenderer.getMainCamera().getLookVector()).multiply(3, 3, 3).add(Minecraft.getInstance().gameRenderer.getMainCamera().getPosition());
+            position = new Vec3(Minecraft.getInstance().gameRenderer.mainCamera().forwardVector()).multiply(3, 3, 3).add(Minecraft.getInstance().gameRenderer.mainCamera().position());
         }
 
         emitter.setPosition(position);
@@ -716,11 +716,11 @@ public class ParticleEditorInspector extends SingleWindowInspector {
         }
 
         @Override
-        public void render(MatrixStack matrixStack, MultiBufferSource bufferSource, Camera camera, float partialTicks) {
+        public void render(MatrixStack matrixStack, CachedBufferSource bufferSource, Camera camera, float partialTicks) {
             if (this.renderEmitterShape) {
                 VertexConsumer debugBuilder = bufferSource.getBuffer(RenderType.debugLineStrip(1));
                 matrixStack.matrixPush();
-                matrixStack.translate(-camera.getPosition().x, -camera.getPosition().y, -camera.getPosition().z);
+                matrixStack.translate(-camera.position().x, -camera.position().y, -camera.position().z);
                 for (EmitterShapeSettings shapeSettings : this.getEmitterShapeSettings()) {
                     matrixStack.matrixPush();
                     matrixStack.translate(this.getPosition());
@@ -732,7 +732,7 @@ public class ParticleEditorInspector extends SingleWindowInspector {
             if (this.renderDirection) {
                 VertexConsumer debugBuilder = bufferSource.getBuffer(RenderType.lineStrip());
                 matrixStack.matrixPush();
-                matrixStack.translate(-camera.getPosition().x, -camera.getPosition().y, -camera.getPosition().z);
+                matrixStack.translate(-camera.position().x, -camera.position().y, -camera.position().z);
                 matrixStack.matrixPush();
                 matrixStack.translate(this.getPosition());
                 matrixStack.rotate(this.getRotation());

@@ -1,15 +1,15 @@
 package foundry.veil.impl.client.render.pipeline;
 
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.CompareOp;
+import com.mojang.renderpearl.api.pipeline.DepthStencilState;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.api.client.render.framebuffer.AdvancedFbo;
 import foundry.veil.api.client.render.framebuffer.VeilFramebuffers;
 import foundry.veil.api.client.render.post.PostPipeline;
 import foundry.veil.api.client.render.shader.program.TextureUniformAccess;
-import foundry.veil.impl.client.render.shader.program.ShaderTextureCache;
-import it.unimi.dsi.fastutil.objects.Object2IntArrayMap;
-import it.unimi.dsi.fastutil.objects.Object2IntMap;
-import it.unimi.dsi.fastutil.objects.Object2LongArrayMap;
-import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
@@ -23,17 +23,35 @@ import java.util.Map;
 @ApiStatus.Internal
 public class PostPipelineContext implements PostPipeline.Context {
 
-    private final Object2LongMap<CharSequence> textures;
-    private final Object2IntMap<CharSequence> samplers;
-    private final Map<Identifier, AdvancedFbo> framebuffers;
+    private record Texture(GpuTextureView view, GpuSampler sampler) {}
 
-    /**
-     * Creates a new context to fit the specified window.
-     */
-    public PostPipelineContext() {
-        this.textures = new Object2LongArrayMap<>();
-        this.samplers = new Object2IntArrayMap<>();
-        this.framebuffers = new HashMap<>();
+    private final Map<String, Texture> textures = new HashMap<>();
+    private final Map<Identifier, AdvancedFbo> framebuffers = new HashMap<>();
+
+    private int colorMask = ColorTargetState.WRITE_ALL;
+    private boolean depthWrite;
+    private CompareOp depthFunction = CompareOp.ALWAYS_PASS;
+
+    @Override
+    public int colorWriteMask() {
+        return this.colorMask;
+    }
+
+    @Override
+    public @Nullable DepthStencilState depthState() {
+        return this.depthFunction == CompareOp.ALWAYS_PASS && !this.depthWrite
+                ? null : new DepthStencilState(this.depthFunction, this.depthWrite);
+    }
+
+    @Override
+    public void setWriteMask(int color, boolean depth) {
+        this.colorMask = color;
+        this.depthWrite = depth;
+    }
+
+    @Override
+    public void setDepthFunction(CompareOp function) {
+        this.depthFunction = function;
     }
 
     /**
@@ -48,14 +66,15 @@ public class PostPipelineContext implements PostPipeline.Context {
      */
     public void end() {
         this.textures.clear();
-        this.samplers.clear();
         this.framebuffers.clear();
+        this.setWriteMask(ColorTargetState.WRITE_ALL, false);
+        this.setDepthFunction(CompareOp.ALWAYS_PASS);
     }
 
     @Override
-    public void setTexture(CharSequence name, int target, int textureId, int samplerId) {
-        this.textures.put(name, ShaderTextureCache.packTexture(target, textureId));
-        this.samplers.put(name, samplerId);
+    public void setTexture(CharSequence name, @Nullable GpuTextureView view, @Nullable GpuSampler sampler) {
+        if (view == null || sampler == null) this.textures.remove(name.toString());
+        else this.textures.put(name.toString(), new Texture(view, sampler));
     }
 
     @Override
@@ -65,13 +84,7 @@ public class PostPipelineContext implements PostPipeline.Context {
 
     @Override
     public void applySamplers(TextureUniformAccess shader) {
-        for (Object2LongMap.Entry<CharSequence> samplerEntry : this.textures.object2LongEntrySet()) {
-            CharSequence key = samplerEntry.getKey();
-            long packed = samplerEntry.getLongValue();
-            int target = ShaderTextureCache.getTarget(packed);
-            int textureId = ShaderTextureCache.getTextureId(packed);
-            shader.setTexture(key, target, textureId, this.samplers.getOrDefault(key, 0));
-        }
+        this.textures.forEach((name, texture) -> shader.setTexture(name, texture.view(), texture.sampler()));
     }
 
     @Override

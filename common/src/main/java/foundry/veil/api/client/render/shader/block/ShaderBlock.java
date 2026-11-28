@@ -1,5 +1,6 @@
 package foundry.veil.api.client.render.shader.block;
 
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.impl.client.render.shader.block.DynamicShaderBlockImpl;
 import foundry.veil.impl.client.render.shader.block.SizedShaderBlockImpl;
@@ -72,9 +73,12 @@ public interface ShaderBlock<T> extends NativeResource {
      * @param buffer  The buffer to bind as a shader block
      * @return A new shader block
      */
-    static DynamicShaderBlock<?> wrapper(BufferBinding binding, int buffer) {
+    static DynamicShaderBlock<?> wrapper(BufferBinding binding, GpuBufferSlice buffer) {
         return new WrapperShaderBlockImpl(binding, buffer);
     }
+
+    /** Uploads pending changes before opening a render pass and returns its uniform-buffer binding. */
+    GpuBufferSlice prepare();
 
     /**
      * Sets the value of this block. Data is only updated if the result of equals is <code>false</code>.

@@ -1,25 +1,17 @@
 package foundry.veil.api.client.render.framebuffer;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import foundry.veil.api.client.render.VeilRenderSystem;
-import foundry.veil.api.client.render.ext.VeilDebug;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import foundry.veil.api.client.render.texture.TextureFilter;
 import foundry.veil.impl.client.render.framebuffer.AdvancedFboImpl;
 import net.minecraft.client.renderer.texture.AbstractTexture;
-import net.minecraft.server.packs.resources.ResourceManager;
-import org.apache.commons.lang3.Validate;
-import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.opengl.GL30C;
 
-import java.nio.ByteBuffer;
 import java.util.Objects;
-
-import static org.lwjgl.opengl.ARBDirectStateAccess.glNamedFramebufferTexture;
-import static org.lwjgl.opengl.ARBDirectStateAccess.glTextureParameteri;
-import static org.lwjgl.opengl.GL11C.*;
-import static org.lwjgl.opengl.GL12C.*;
-import static org.lwjgl.opengl.GL14C.GL_TEXTURE_LOD_BIAS;
-import static org.lwjgl.opengl.GL30C.*;
 
 /**
  * An attachment for an {@link AdvancedFboImpl} that represents a color texture buffer.
@@ -36,16 +28,19 @@ public class AdvancedFboTextureAttachment extends AbstractTexture implements Adv
     private final int mipmapLevels;
     private final TextureFilter filter;
     private final String name;
+    private @Nullable GpuSampler ownedSampler;
+    protected @Nullable GpuTextureView renderView;
 
     /**
      * Creates a new attachment that adds a texture.
      *
      * @param attachmentType The attachment point to put this on
-     * @param format         The format of the image data when initializing
      * @param internalFormat The internal format of the image data
+     * @param format         The format of the image data when initializing
      * @param width          The width of the attachment
      * @param height         The height of the attachment
      * @param mipmapLevels   The number of mipmaps levels to have
+     * @param filter         The filtering to apply when sampling this attachment
      * @param name           The custom name of this attachment for shader references
      */
     public AdvancedFboTextureAttachment(int attachmentType,
@@ -66,85 +61,34 @@ public class AdvancedFboTextureAttachment extends AbstractTexture implements Adv
         this.name = name;
     }
 
-    @Override
-    public void setFilter(boolean blur, boolean mipmap) {
-        RenderSystem.assertOnRenderThreadOrInit();
-        this.blur = blur;
-        this.mipmap = mipmap;
-        int minFilter;
-        int magFilter;
-        if (blur) {
-            minFilter = mipmap ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR;
-            magFilter = GL_LINEAR;
-        } else {
-            minFilter = mipmap ? GL_NEAREST_MIPMAP_LINEAR : GL_NEAREST;
-            magFilter = GL_NEAREST;
-        }
-
-        if (VeilRenderSystem.directStateAccessSupported()) {
-            int texture = this.getId();
-            glTextureParameteri(texture, GL_TEXTURE_MIN_FILTER, minFilter);
-            glTextureParameteri(texture, GL_TEXTURE_MAG_FILTER, magFilter);
-        } else {
-            this.bind();
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, magFilter);
-        }
+    private boolean isDepth() {
+        return this.attachmentType == GL30C.GL_DEPTH_ATTACHMENT || this.attachmentType == GL30C.GL_DEPTH_STENCIL_ATTACHMENT || this.attachmentType == GL30C.GL_STENCIL_ATTACHMENT;
     }
 
-    @Override
-    public void attach(AdvancedFbo framebuffer, int attachment) {
-        Validate.isTrue(this.attachmentType < GL_DEPTH_ATTACHMENT || attachment == 0, "Only one depth buffer attachment is supported.");
-
-        int id = this.getId();
-        if (VeilRenderSystem.directStateAccessSupported()) {
-            glNamedFramebufferTexture(framebuffer.getId(),
-                    this.attachmentType + attachment,
-                    id,
-                    0); // Only draw into the first level
-        } else {
-            glFramebufferTexture2D(GL_FRAMEBUFFER,
-                    this.attachmentType + attachment,
-                    GL_TEXTURE_2D,
-                    id,
-                    0); // Only draw into the first level
-        }
-
-        String debugLabel = framebuffer.getDebugLabel();
-        if (debugLabel != null) {
-            String label = switch (this.attachmentType) {
-                case GL_DEPTH_ATTACHMENT -> "Advanced Fbo " + debugLabel + " Depth Texture";
-                case GL_DEPTH_STENCIL_ATTACHMENT -> "Advanced Fbo " + debugLabel + " Depth Stencil Texture";
-                default -> "Advanced Fbo " + debugLabel + " Texture " + (this.name != null ? this.name : attachment);
-            };
-            VeilDebug.get().objectLabel(GL_TEXTURE, id, label);
-        }
-    }
-
-    // Don't use DSA here so the unsized internal formats are valid
     @Override
     public void create() {
-        this.bind();
-        this.setFilter(this.filter.blur(), this.filter.mipmap());
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, this.mipmapLevels - 1);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_LOD, 0);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LOD, this.mipmapLevels - 1);
-        glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, 0.0F);
-        this.filter.applyToTextureTarget(GL_TEXTURE_2D);
-
-        for (int i = 0; i < this.mipmapLevels; i++) {
-            glTexImage2D(GL_TEXTURE_2D, i, this.internalFormat, this.width >> i, this.height >> i, 0, this.format, GL_UNSIGNED_BYTE, (ByteBuffer) null);
-        }
-    }
-
-    @Override
-    public int getId() {
-        RenderSystem.assertOnRenderThreadOrInit();
-        if (this.id == -1) {
-            this.id = VeilRenderSystem.createTextures(GL_TEXTURE_2D);
+        RenderSystem.assertOnRenderThread();
+        if (this.texture != null) {
+            return;
         }
 
-        return this.id;
+        GpuFormat gpuFormat = FramebufferAttachmentDefinition.Format.fromInternalFormat(this.internalFormat, this.isDepth()).getGpuFormat();
+        this.texture = RenderSystem.getDevice().createTexture(
+                this.name,
+                GpuTexture.USAGE_COPY_SRC | GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_RENDER_ATTACHMENT,
+                gpuFormat,
+                this.width,
+                this.height,
+                1,
+                Math.max(1, this.mipmapLevels));
+        try {
+            this.textureView = RenderSystem.getDevice().createTextureView(this.texture);
+            this.renderView = this.mipmapLevels == 1 ? this.textureView : RenderSystem.getDevice().createTextureView(this.texture, 0, 1);
+            this.sampler = this.ownedSampler = this.filter.createSampler();
+        } catch (RuntimeException | Error e) {
+            this.close();
+            throw e;
+        }
     }
 
     @Override
@@ -175,16 +119,6 @@ public class AdvancedFboTextureAttachment extends AbstractTexture implements Adv
     }
 
     @Override
-    public void bindAttachment() {
-        this.bind();
-    }
-
-    @Override
-    public void unbindAttachment() {
-        VeilRenderSystem.renderThreadExecutor().execute(() -> RenderSystem.bindTexture(0));
-    }
-
-    @Override
     public int getAttachmentType() {
         return this.attachmentType;
     }
@@ -192,6 +126,13 @@ public class AdvancedFboTextureAttachment extends AbstractTexture implements Adv
     @Override
     public int getFormat() {
         return this.internalFormat;
+    }
+
+    /**
+     * @return The internal format of this attachment as a RenderPearl format
+     */
+    public GpuFormat getGpuFormat() {
+        return FramebufferAttachmentDefinition.Format.fromInternalFormat(this.internalFormat, this.isDepth()).getGpuFormat();
     }
 
     public int getWidth() {
@@ -221,12 +162,55 @@ public class AdvancedFboTextureAttachment extends AbstractTexture implements Adv
         return this.name;
     }
 
+    /**
+     * @return The sampler to use when reading this attachment
+     */
     @Override
-    public void free() {
-        this.releaseId();
+    public GpuSampler getSampler() {
+        return this.sampler;
+    }
+
+    /**
+     * @return The texture view to render into or sample from
+     */
+    @Override
+    public @Nullable GpuTextureView getTextureView() {
+        return this.textureView;
+    }
+
+    /**
+     * @return The texture to render into, or <code>null</code> if this attachment has not been created yet
+     */
+    @Override
+    public @Nullable GpuTexture getTexture() {
+        return this.texture;
     }
 
     @Override
-    public void load(@NotNull ResourceManager manager) {
+    public void free() {
+        this.close();
+    }
+
+    @Override
+    public @Nullable GpuTextureView getRenderView() {
+        return this.renderView;
+    }
+
+    @Override
+    public void close() {
+        if (this.ownedSampler != null) {
+            this.ownedSampler.close();
+            this.ownedSampler = null;
+        }
+        if (this.renderView != null && this.renderView != this.textureView) this.renderView.close();
+        this.renderView = null;
+        if (this.textureView != null) {
+            this.textureView.close();
+            this.textureView = null;
+        }
+        if (this.texture != null) {
+            this.texture.close();
+            this.texture = null;
+        }
     }
 }

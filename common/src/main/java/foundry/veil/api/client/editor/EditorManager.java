@@ -19,9 +19,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.PreparableReloadListener;
 import net.minecraft.server.packs.resources.ReloadableResourceManager;
-import net.minecraft.server.packs.resources.ResourceManager;
-import net.minecraft.util.profiling.InactiveProfiler;
-import net.minecraft.util.profiling.ProfilerFiller;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
@@ -44,6 +41,7 @@ public class EditorManager implements VeilEditorEnvironment, PreparableReloadLis
     @Deprecated
     public static final Identifier DEFAULT_FONT = Identifier.fromNamespaceAndPath("imguimc", "jetbrains_mono");
 
+    private final StateKey<PreparableReloadListener> reloadListener = new StateKey<>();
     private final Map<Inspector, ImBoolean> editors;
     private final Map<Identifier, ResourceFileEditor<?>> resourceFileEditors;
     private boolean enabled;
@@ -68,13 +66,8 @@ public class EditorManager implements VeilEditorEnvironment, PreparableReloadLis
         if (!this.registered) {
             this.registered = true;
             VeilClient.clientPlatform().onRegisterInspectors(new EditorRegistry(this));
-            this.reload(
-                    CompletableFuture::completedFuture,
-                    Minecraft.getInstance().getResourceManager(),
-                    InactiveProfiler.INSTANCE,
-                    InactiveProfiler.INSTANCE,
-                    Util.backgroundExecutor(),
-                    Minecraft.getInstance());
+            Minecraft client = Minecraft.getInstance();
+            CompositeReloadListener.reloadStandalone(this, client.getResourceManager(), Util.backgroundExecutor(), client);
         }
 
         if (ImGui.beginMainMenuBar()) {
@@ -244,7 +237,7 @@ public class EditorManager implements VeilEditorEnvironment, PreparableReloadLis
     }
 
     @Override
-    public @NotNull CompletableFuture<Void> reload(@NotNull PreparationBarrier preparationBarrier, @NotNull ResourceManager resourceManager, @NotNull ProfilerFiller prepareProfiler, @NotNull ProfilerFiller applyProfiler, @NotNull Executor backgroundExecutor, @NotNull Executor gameExecutor) {
+    public void prepareSharedState(SharedState state) {
         List<PreparableReloadListener> listeners = new ArrayList<>(this.editors.size());
         for (Inspector inspector : this.editors.keySet()) {
             if (inspector instanceof PreparableReloadListener listener) {
@@ -256,11 +249,15 @@ public class EditorManager implements VeilEditorEnvironment, PreparableReloadLis
                 listeners.add(listener);
             }
         }
-        if (listeners.isEmpty()) {
-            return preparationBarrier.wait(null);
-        }
+        // Use the same editor snapshot in both phases, even if an editor is opened or closed during reload.
         PreparableReloadListener listener = CompositeReloadListener.of(listeners.toArray(PreparableReloadListener[]::new));
-        return listener.reload(preparationBarrier, resourceManager, prepareProfiler, applyProfiler, backgroundExecutor, gameExecutor);
+        state.set(this.reloadListener, listener);
+        listener.prepareSharedState(state);
+    }
+
+    @Override
+    public @NotNull CompletableFuture<Void> reload(SharedState state, Executor backgroundExecutor, PreparationBarrier preparationBarrier, Executor gameExecutor) {
+        return state.get(this.reloadListener).reload(state, backgroundExecutor, preparationBarrier, gameExecutor);
     }
 
     @Override

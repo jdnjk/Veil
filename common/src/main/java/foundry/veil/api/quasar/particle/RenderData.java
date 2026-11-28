@@ -6,8 +6,8 @@ import foundry.veil.api.client.render.MatrixStack;
 import foundry.veil.api.client.render.rendertype.VeilRenderType;
 import foundry.veil.api.quasar.data.QuasarParticleData;
 import foundry.veil.api.quasar.fx.Trail;
-import net.minecraft.client.renderer.LightTexture;
-import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.util.LightCoordsUtil;
+import foundry.veil.api.client.render.CachedBufferSource;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.resources.Identifier;
@@ -58,7 +58,7 @@ public final class RenderData {
         this.renderRotation = new Vector3f();
         this.prevRadius = 1.0F;
         this.renderRadius = 1.0F;
-        this.packedLight = LightTexture.FULL_BRIGHT;
+        this.packedLight = LightCoordsUtil.FULL_BRIGHT;
         this.fixedPackedLight = -1;
         this.red = 1.0F;
         this.green = 1.0F;
@@ -187,7 +187,7 @@ public final class RenderData {
 
     // TODO move to renderer
     @ApiStatus.Internal
-    public void renderTrails(MatrixStack matrixStack, MultiBufferSource bufferSource, Vec3 cameraPos, int packedLight, float partialTicks) {
+    public void renderTrails(MatrixStack matrixStack, CachedBufferSource bufferSource, Vec3 cameraPos, int packedLight, float partialTicks) {
         if (this.trails.isEmpty()) {
             return;
         }

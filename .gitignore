@@ -23,3 +23,8 @@ eclipse
 run
 runs
 logs
+
+# local port scratch
+.tmp/
+.research-*.md
+.design-*.md

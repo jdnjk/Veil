@@ -64,7 +64,7 @@ public record ShaderBlendMode(
      */
     @Deprecated
     public void apply() {
-        // No-op: blend state is baked into the render pipeline
+        throw new UnsupportedOperationException("Blending is pipeline state; use toBlendFunction()");
     }
 
     /**

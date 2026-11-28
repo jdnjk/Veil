@@ -18,7 +18,6 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.PackResources;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.resources.*;
-import net.minecraft.util.profiling.ProfilerFiller;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.system.NativeResource;
@@ -143,8 +142,8 @@ public class VeilResourceManagerImpl implements VeilResourceManager, NativeResou
     public PreparableReloadListener createReloadListener() {
         return CompositeReloadListener.of(new PreparableReloadListener() {
             @Override
-            public CompletableFuture<Void> reload(PreparationBarrier preparationBarrier, ResourceManager resourceManager, ProfilerFiller prepareProfiler, ProfilerFiller applyProfiler, Executor backgroundExecutor, Executor gameExecutor) {
-                return VeilResourceManagerImpl.this.reloadClient(preparationBarrier, resourceManager, prepareProfiler, applyProfiler, backgroundExecutor, gameExecutor);
+            public CompletableFuture<Void> reload(SharedState state, Executor backgroundExecutor, PreparationBarrier preparationBarrier, Executor gameExecutor) {
+                return VeilResourceManagerImpl.this.reloadClient(state.resourceManager(), backgroundExecutor, preparationBarrier, gameExecutor);
             }
 
             @Override
@@ -153,8 +152,8 @@ public class VeilResourceManagerImpl implements VeilResourceManager, NativeResou
             }
         }, new PreparableReloadListener() {
             @Override
-            public CompletableFuture<Void> reload(PreparationBarrier preparationBarrier, ResourceManager resourceManager, ProfilerFiller prepareProfiler, ProfilerFiller applyProfiler, Executor backgroundExecutor, Executor gameExecutor) {
-                return VeilResourceManagerImpl.this.reloadServer(preparationBarrier, resourceManager, prepareProfiler, applyProfiler, backgroundExecutor, gameExecutor);
+            public CompletableFuture<Void> reload(SharedState state, Executor backgroundExecutor, PreparationBarrier preparationBarrier, Executor gameExecutor) {
+                return VeilResourceManagerImpl.this.reloadServer(state.resourceManager(), backgroundExecutor, preparationBarrier, gameExecutor);
             }
 
             @Override
@@ -164,7 +163,7 @@ public class VeilResourceManagerImpl implements VeilResourceManager, NativeResou
         });
     }
 
-    private CompletableFuture<Void> reloadClient(PreparableReloadListener.PreparationBarrier preparationBarrier, ResourceManager resourceManager, ProfilerFiller preparationsProfiler, ProfilerFiller reloadProfiler, Executor backgroundExecutor, Executor gameExecutor) {
+    private CompletableFuture<Void> reloadClient(ResourceManager resourceManager, Executor backgroundExecutor, PreparableReloadListener.PreparationBarrier preparationBarrier, Executor gameExecutor) {
         return CompletableFuture.supplyAsync(() -> {
             List<VeilPackResources> packs = new LinkedList<>();
             Object2ObjectMap<Path, PackResourceListener> watchers = new Object2ObjectArrayMap<>();
@@ -198,8 +197,8 @@ public class VeilResourceManagerImpl implements VeilResourceManager, NativeResou
         }, gameExecutor);
     }
 
-    private CompletableFuture<Void> reloadServer(PreparableReloadListener.PreparationBarrier preparationBarrier, ResourceManager resourceManager, ProfilerFiller preparationsProfiler, ProfilerFiller reloadProfiler, Executor backgroundExecutor, Executor gameExecutor) {
-        return CompletableFuture.supplyAsync(() -> this.serverResourceManager = new MultiPackResourceManager(PackType.SERVER_DATA, resourceManager.listPacks().toList()), backgroundExecutor)
+    private CompletableFuture<Void> reloadServer(ResourceManager resourceManager, Executor backgroundExecutor, PreparableReloadListener.PreparationBarrier preparationBarrier, Executor gameExecutor) {
+        return CompletableFuture.supplyAsync(() -> new MultiPackResourceManager(PackType.SERVER_DATA, resourceManager.listPacks().toList()), backgroundExecutor)
                 .thenCompose(preparationBarrier::wait)
                 .thenAcceptAsync(serverResourceManager -> this.serverResourceManager = serverResourceManager, gameExecutor);
     }

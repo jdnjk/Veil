@@ -1,7 +1,7 @@
 package foundry.veil.impl.client.render.dynamicbuffer;
 
 import com.mojang.renderpearl.api.vertex.VertexFormat;
-import com.mojang.renderpearl.api.vertex.VertexFormatElement;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import foundry.veil.Veil;
 import foundry.veil.api.client.render.dynamicbuffer.DynamicBufferType;
 import foundry.veil.api.client.render.shader.processor.ShaderPreProcessor;
@@ -10,6 +10,7 @@ import io.github.ocelot.glslprocessor.api.GlslParser;
 import io.github.ocelot.glslprocessor.api.GlslSyntaxException;
 import io.github.ocelot.glslprocessor.api.grammar.GlslSpecifiedType;
 import io.github.ocelot.glslprocessor.api.grammar.GlslTypeSpecifier;
+import io.github.ocelot.glslprocessor.api.grammar.GlslTypeQualifier;
 import io.github.ocelot.glslprocessor.api.grammar.GlslVersionStatement;
 import io.github.ocelot.glslprocessor.api.node.GlslNode;
 import io.github.ocelot.glslprocessor.api.node.GlslNodeList;
@@ -32,13 +33,13 @@ import java.util.*;
 public class DynamicBufferProcessor implements ShaderPreProcessor {
 
     private static final String[] VECTOR_ELEMENTS = {".x", ".y", ".z", ".w"};
-    private static final Set<String> BLOCK_SHADERS = Set.of("rendertype_solid", "rendertype_cutout", "rendertype_cutout_mipped", "rendertype_translucent");
 
     public DynamicBufferProcessor() {
     }
 
     @Override
     public void modify(Context ctx, GlslTree tree) throws IOException, GlslSyntaxException, LexerException {
+        if (ctx.activeBuffers() == 0 || (!ctx.isVertex() && !ctx.isFragment())) return;
         DynamicBufferType[] types = DynamicBufferType.decode(ctx.activeBuffers());
 
         Map<String, GlslNode> markers = tree.getMarkers();
@@ -53,9 +54,9 @@ public class DynamicBufferProcessor implements ShaderPreProcessor {
         version.setCore(true);
 
         // Check if there is any lightmap to pull out
-        GlslNode sampler = null;
+        GlslNode lightmapSample = null;
         GlslNode lightmapUV = null;
-        boolean blockLightmap = false;
+        boolean normalizedLightmap = false;
         boolean injectLightmap = !markers.containsKey("veil:" + DynamicBufferType.LIGHT_COLOR.getName()) || !markers.containsKey("veil:" + DynamicBufferType.LIGHT_UV.getName());
         Map<String, Object> data = ctx.customProgramData();
 
@@ -70,15 +71,15 @@ public class DynamicBufferProcessor implements ShaderPreProcessor {
                     if (!(node instanceof GlslInvokeFunctionNode invokeFunctionNode) || invokeFunctionNode.getParameters().size() != 2) {
                         return false;
                     }
-                    return invokeFunctionNode.getHeader() instanceof GlslVariableNode variableNode && ("minecraft_sample_lightmap".equals(variableNode.getName()));
+                    return invokeFunctionNode.getHeader() instanceof GlslVariableNode variableNode && ("sample_lightmap".equals(variableNode.getName()) || "minecraft_sample_lightmap".equals(variableNode.getName()));
                 }).findFirst();
 
                 if (sampleLightmapOptional.isPresent()) {
                     List<GlslNode> parameters = ((GlslInvokeFunctionNode) sampleLightmapOptional.get()).getParameters();
-                    sampler = parameters.get(0);
+                    lightmapSample = sampleLightmapOptional.get();
                     lightmapUV = parameters.get(1);
-                    blockLightmap = true;
-                } else if (vertexFormat.contains(VertexFormatElement.UV2)) {
+                    normalizedLightmap = true;
+                } else if (vertexFormat != null && vertexFormat.contains(DefaultVertexFormat.UV2_SEMANTIC_NAME)) {
                     Optional<GlslNode> texelFetchOptional = mainFunction.stream().filter(node -> {
                         if (!(node instanceof GlslInvokeFunctionNode invokeFunctionNode) || invokeFunctionNode.getParameters().size() != 3) {
                             return false;
@@ -91,12 +92,12 @@ public class DynamicBufferProcessor implements ShaderPreProcessor {
                                 operation.getSecond() instanceof GlslConstantNode constantNode &&
                                 constantNode.intValue() == 16 &&
                                 operation.getOperand() == GlslOperationNode.Operand.DIVIDE &&
-                                vertexFormat.getElementName(VertexFormatElement.UV2).equals(variableNode.getName());
+                                DefaultVertexFormat.UV2_SEMANTIC_NAME.equals(variableNode.getName());
                     }).findFirst();
 
                     if (texelFetchOptional.isPresent()) {
                         List<GlslNode> parameters = ((GlslInvokeFunctionNode) texelFetchOptional.get()).getParameters();
-                        sampler = parameters.get(0);
+                        lightmapSample = texelFetchOptional.get();
                         lightmapUV = ((GlslOperationNode) parameters.get(1)).getFirst();
                     }
                 }
@@ -109,6 +110,7 @@ public class DynamicBufferProcessor implements ShaderPreProcessor {
                 String shaderName = minecraftContext.shaderInstance();
                 if ("rendertype_lines".equals(shaderName)) {
                     if (type == DynamicBufferType.NORMAL && ctx.isFragment()) {
+                        modified = true;
                         treeBody.add(GlslInjectionPoint.BEFORE_MAIN, GlslParser.parseExpression(output));
                         mainFunctionBody.add(new GlslAssignmentNode(new GlslVariableNode(type.getSourceName()), GlslParser.parseExpression("vec4(0.0, 0.0, 0.0, 1.0)"), GlslAssignmentNode.Operand.EQUAL));
                     }
@@ -127,12 +129,10 @@ public class DynamicBufferProcessor implements ShaderPreProcessor {
                         if (ctx.isVertex()) {
                             if (lightmapUV != null) {
                                 treeBody.add(GlslInjectionPoint.BEFORE_MAIN, GlslParser.parseExpression("out vec2 Pass" + type.getSourceName()));
-                                if (blockLightmap) {
-                                    mainFunctionBody.add(GlslParser.parseExpression("vec2 veilTexCoord2 = clamp(" + lightmapUV.toSourceString() + " / 256.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0))"));
-                                    mainFunctionBody.add(new GlslAssignmentNode(new GlslVariableNode("Pass" + type.getSourceName()), new GlslVariableNode("veilTexCoord2"), GlslAssignmentNode.Operand.EQUAL));
-                                } else {
-                                    mainFunctionBody.add(new GlslAssignmentNode(new GlslVariableNode("Pass" + type.getSourceName()), GlslParser.parseExpression("vec2(" + lightmapUV.toSourceString() + " / 256.0)"), GlslAssignmentNode.Operand.EQUAL));
-                                }
+                                String uv = "vec2(" + lightmapUV.toSourceString() + ") / 256.0";
+                                if (normalizedLightmap)
+                                    uv = "clamp(" + uv + " + 0.5 / 16.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0))";
+                                mainFunctionBody.add(new GlslAssignmentNode(new GlslVariableNode("Pass" + type.getSourceName()), GlslParser.parseExpression(uv), GlslAssignmentNode.Operand.EQUAL));
                                 modified = true;
                                 data.compute("mask", (s, o) -> (o instanceof Integer val ? val : 0) | type.getMask());
                             }
@@ -148,13 +148,10 @@ public class DynamicBufferProcessor implements ShaderPreProcessor {
                         }
 
                         if (ctx.isVertex()) {
-                            if (lightmapUV != null && sampler != null) {
+                            if (lightmapSample != null) {
                                 treeBody.add(GlslInjectionPoint.BEFORE_MAIN, GlslParser.parseExpression("out vec3 Pass" + type.getSourceName()));
-                                if (blockLightmap) {
-                                    mainFunctionBody.add(new GlslAssignmentNode(new GlslVariableNode("Pass" + type.getSourceName()), GlslParser.parseExpression("texture(" + sampler.toSourceString() + ", veilTexCoord2).rgb"), GlslAssignmentNode.Operand.EQUAL));
-                                } else {
-                                    mainFunctionBody.add(new GlslAssignmentNode(new GlslVariableNode("Pass" + type.getSourceName()), GlslParser.parseExpression("texelFetch(" + sampler.toSourceString() + ", " + lightmapUV.toSourceString() + " / 16, 0).rgb"), GlslAssignmentNode.Operand.EQUAL));
-                                }
+                                // LIGHT_COLOR must work independently of LIGHT_UV and use the vanilla sampling convention.
+                                mainFunctionBody.add(new GlslAssignmentNode(new GlslVariableNode("Pass" + type.getSourceName()), GlslParser.parseExpression(lightmapSample.toSourceString() + ".rgb"), GlslAssignmentNode.Operand.EQUAL));
                                 modified = true;
                                 data.compute("mask", (s, o) -> (o instanceof Integer val ? val : 0) | type.getMask());
                             }
@@ -176,13 +173,16 @@ public class DynamicBufferProcessor implements ShaderPreProcessor {
                         modified = true;
                     }
 
-                    if (vertexFormat.contains(VertexFormatElement.NORMAL)) {
+                    if (vertexFormat != null && vertexFormat.contains(DefaultVertexFormat.NORMAL_SEMANTIC_NAME)) {
                         if (ctx.isVertex()) {
-                            Optional<GlslNewFieldNode> fieldOptional = tree.field(vertexFormat.getElementName(VertexFormatElement.NORMAL));
+                            Optional<GlslNewFieldNode> fieldOptional = tree.field(DefaultVertexFormat.NORMAL_SEMANTIC_NAME);
                             if (fieldOptional.isPresent()) {
-                                treeBody.add(GlslInjectionPoint.BEFORE_MAIN, GlslParser.parseExpression("uniform mat3 NormalMat"));
+                                // The dynamic transform block is already supplied by vanilla; a loose NormalMat uniform is invalid in SPIR-V.
+                                boolean hasModelView = mainFunction.stream().anyMatch(node -> node instanceof GlslVariableNode var && "ModelViewMat".equals(var.getName()));
+                                String normal = fieldOptional.get().getName() + ".xyz";
+                                if (hasModelView) normal = "transpose(inverse(mat3(ModelViewMat))) * " + normal;
                                 treeBody.add(GlslInjectionPoint.BEFORE_MAIN, GlslParser.parseExpression("out vec3 Pass" + type.getSourceName()));
-                                mainFunctionBody.add(new GlslAssignmentNode(new GlslVariableNode("Pass" + type.getSourceName()), GlslParser.parseExpression("NormalMat * " + fieldOptional.get().getName()), GlslAssignmentNode.Operand.EQUAL));
+                                mainFunctionBody.add(new GlslAssignmentNode(new GlslVariableNode("Pass" + type.getSourceName()), GlslParser.parseExpression("normalize(" + normal + ")"), GlslAssignmentNode.Operand.EQUAL));
                                 modified = true;
                                 data.compute("mask", (s, o) -> (o instanceof Integer val ? val : 0) | type.getMask());
                             }
@@ -200,10 +200,6 @@ public class DynamicBufferProcessor implements ShaderPreProcessor {
                 // Inject Color passthrough if necessary
                 if (type == DynamicBufferType.ALBEDO && !markers.containsKey("veil:" + DynamicBufferType.ALBEDO.getName())) {
                     if (ctx.isVertex()) {
-                        if (BLOCK_SHADERS.contains(shaderName)) {
-                            // TODO remove face shading
-                        }
-
                         Optional<GlslNode> mixLightOptional = mainFunction.stream().filter(node -> {
                             if (!(node instanceof GlslInvokeFunctionNode invokeFunctionNode) || invokeFunctionNode.getParameters().size() != 4) {
                                 return false;
@@ -216,8 +212,8 @@ public class DynamicBufferProcessor implements ShaderPreProcessor {
                             mainFunctionBody.add(new GlslAssignmentNode(new GlslVariableNode("Pass" + type.getSourceName()), color, GlslAssignmentNode.Operand.EQUAL));
                             modified = true;
                             data.compute("mask", (s, o) -> (o instanceof Integer val ? val : 0) | type.getMask());
-                        } else if (vertexFormat.contains(VertexFormatElement.COLOR)) {
-                            Optional<GlslNewFieldNode> fieldOptional = tree.field(vertexFormat.getElementName(VertexFormatElement.COLOR));
+                        } else if (vertexFormat != null && vertexFormat.contains(DefaultVertexFormat.COLOR_SEMANTIC_NAME)) {
+                            Optional<GlslNewFieldNode> fieldOptional = tree.field(DefaultVertexFormat.COLOR_SEMANTIC_NAME);
                             if (fieldOptional.isPresent()) {
                                 treeBody.add(GlslInjectionPoint.BEFORE_MAIN, GlslParser.parseExpression("out vec4 Pass" + type.getSourceName()));
                                 mainFunctionBody.add(new GlslAssignmentNode(new GlslVariableNode("Pass" + type.getSourceName()), new GlslVariableNode(fieldOptional.get().getName()), GlslAssignmentNode.Operand.EQUAL));
@@ -232,7 +228,7 @@ public class DynamicBufferProcessor implements ShaderPreProcessor {
                         boolean hasColorModulator = tree.field("ColorModulator").isPresent();
                         boolean inserted = false;
                         for (int j = 0; j < mainFunctionBody.size(); j++) {
-                            GlslNode body = mainFunctionBody.get(i);
+                            GlslNode body = mainFunctionBody.get(j);
                             Optional<GlslNode> textureOptional = body.stream().filter(node -> {
                                 if (!(node instanceof GlslInvokeFunctionNode invokeFunctionNode) || invokeFunctionNode.getParameters().size() != 2) {
                                     return false;
@@ -275,6 +271,7 @@ public class DynamicBufferProcessor implements ShaderPreProcessor {
             boolean vertexPassthrough = data.containsKey("passmask") && ((Integer) data.get("passmask") & bufferType.getMask()) != 0;
             if (node == null) {
                 if (vertexPassthrough) {
+                    modified = true;
                     String sourceName = bufferType.getSourceName();
                     writer.clear();
                     writer.visitTypeSpecifier(outType);
@@ -301,7 +298,6 @@ public class DynamicBufferProcessor implements ShaderPreProcessor {
                     GlslTree.GlslBlock pair = block.get();
                     body = pair.body();
                     index = pair.index() + 1;
-//                            pair.getFirst().add(pair.getSecond() + 1, GlslParser.parseExpression(copyName + " = " + sourceName));
                 }
             } else if (node instanceof GlslAssignmentNode assignmentNode && assignmentNode.getFirst() instanceof GlslVariableNode variableNode) {
                 Optional<GlslTree.GlslBlock> block = tree.containingBlock(assignmentNode);
@@ -370,8 +366,65 @@ public class DynamicBufferProcessor implements ShaderPreProcessor {
             body.add(index, new GlslAssignmentNode(new GlslVariableNode(sourceName), expression, GlslAssignmentNode.Operand.EQUAL));
         }
 
+        if (ctx instanceof ShaderPreProcessor.MinecraftContext) {
+            linkVanillaVaryings(ctx, tree, types);
+        }
         if (modified && ctx.isFragment()) {
             tree.markOutputs();
         }
     }
+
+    /**
+     * RenderPearl compiles stages separately; shaderc does not assign varying locations by name.
+     */
+    private static void linkVanillaVaryings(Context ctx, GlslTree tree, DynamicBufferType[] types) {
+        int next = 0;
+        if (ctx.isVertex()) {
+            for (var field : tree.fields().toList()) {
+                var type = field.getType();
+                if (!type.getQualifiers().contains(GlslTypeQualifier.StorageType.OUT)) continue;
+                for (var qualifier : type.getQualifiers()) {
+                    if (!(qualifier instanceof GlslTypeQualifier.Layout layout)) continue;
+                    for (var id : layout.layoutIds()) {
+                        if ("location".equals(id.identifier()) && id.expression() instanceof GlslConstantNode value) {
+                            next = Math.max(next, value.intValue() + varyingSlots(type.getSpecifier()));
+                        }
+                    }
+                }
+            }
+        }
+        for (var type : types) {
+            String name = "Pass" + type.getSourceName();
+            var field = tree.field(name);
+            if (field.isEmpty()) continue;
+            String key = "veil:varying/" + name;
+            int slot;
+            if (ctx.isVertex()) {
+                slot = next++;
+                ctx.customProgramData().put(key, slot);
+            } else if (ctx.customProgramData().get(key) instanceof Integer vertexSlot) {
+                slot = vertexSlot;
+            } else {
+                throw new IllegalArgumentException("Dynamic fragment input without matching vertex output: " + name);
+            }
+            field.get().getType().addLayoutId("location", GlslNode.intConstant(slot));
+        }
+    }
+
+    private static int varyingSlots(GlslTypeSpecifier specifier) {
+        if (specifier instanceof GlslTypeSpecifier.Array array && array.getSize() instanceof GlslConstantNode length) {
+            return Math.multiplyExact(length.intValue(), varyingSlots(array.getSpecifier()));
+        }
+        if (specifier instanceof GlslTypeSpecifier.BuiltinType builtin) {
+            if (builtin.isMatrix()) {
+                String type = builtin.getName();
+                int columns = type.charAt(type.indexOf("mat") + 3) - '0';
+                int rows = builtin.getComponents() / columns;
+                return columns * (builtin.isDouble() && rows > 2 ? 2 : 1);
+            }
+            return builtin.isDouble() && builtin.getComponents() > 2 ? 2 : 1;
+        }
+        throw new IllegalArgumentException("Unsupported explicit vanilla varying type: " + specifier);
+    }
+
 }

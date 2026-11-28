@@ -1,5 +1,7 @@
 package foundry.veil.api.client.render.post.stage;
 
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import foundry.veil.api.client.registry.PostPipelineStageRegistry;
@@ -11,10 +13,8 @@ import foundry.veil.api.client.render.post.PostPipeline;
 import foundry.veil.api.client.render.shader.texture.ShaderTextureSource;
 import foundry.veil.api.client.render.shader.uniform.ShaderUniformAccess;
 import foundry.veil.api.event.VeilRenderLevelStageEvent;
-import foundry.veil.impl.client.render.shader.program.ShaderProgramImpl;
 import gg.moonflower.molangcompiler.api.MolangRuntime;
 import it.unimi.dsi.fastutil.objects.Object2ObjectArrayMap;
-import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.Nullable;
 
@@ -22,8 +22,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Optional;
-
-import static org.lwjgl.opengl.GL11C.GL_TEXTURE_2D;
 
 /**
  * A pipeline that runs all child pipelines in order.
@@ -49,7 +47,7 @@ public final class CompositePostPipeline implements PostPipeline {
 
     private final PostPipeline[] stages;
     private final Map<String, ShaderTextureSource> textureSources;
-    private final Map<String, ShaderProgramImpl.ShaderTexture> samplers;
+    private final Map<String, ShaderTextureSource.Binding> samplers;
     private final Map<Identifier, FramebufferDefinition> framebufferDefinitions;
     private final VeilRenderLevelStageEvent.Stage renderStage;
     private final Map<Identifier, AdvancedFbo> framebuffers;
@@ -66,11 +64,7 @@ public final class CompositePostPipeline implements PostPipeline {
         this.stages = stages;
         this.textureSources = Collections.unmodifiableMap(samplers);
         this.samplers = new Object2ObjectArrayMap<>(samplers.size());
-        Minecraft.getInstance().execute(() -> {
-            for (Map.Entry<String, ShaderTextureSource> entry : samplers.entrySet()) {
-                this.samplers.put(entry.getKey(), ShaderProgramImpl.ShaderTexture.create(entry.getValue()));
-            }
-        });
+        samplers.forEach((name, source) -> this.samplers.put(name, new ShaderTextureSource.Binding(source)));
         this.framebufferDefinitions = Collections.unmodifiableMap(framebufferDefinitions);
         this.renderStage = renderStage;
         this.framebuffers = new Object2ObjectArrayMap<>();
@@ -114,13 +108,10 @@ public final class CompositePostPipeline implements PostPipeline {
 
         this.framebuffers.forEach(context::setFramebuffer);
         for (DynamicBufferType buffer : this.dynamicBuffers) {
-            context.setTexture(buffer.getSourceName(), GL_TEXTURE_2D, VeilRenderSystem.renderer().getDynamicBufferManger().getBufferTexture(buffer), 0);
+            context.setTexture(buffer.getSourceName(), VeilRenderSystem.renderer().getDynamicBufferManger().getBufferTexture(buffer),
+                    RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
         }
-        for (Map.Entry<String, ShaderProgramImpl.ShaderTexture> entry : this.samplers.entrySet()) {
-            ShaderProgramImpl.ShaderTexture texture = entry.getValue();
-            ShaderTextureSource source = texture.textureSource();
-            context.setTexture(entry.getKey(), source.getTarget(context), source.getId(context), texture.samplerId());
-        }
+        this.samplers.forEach((name, texture) -> context.setTexture(name, texture.getTextureView(context), texture.getSampler(context)));
         for (PostPipeline pipeline : this.stages) {
             pipeline.apply(context);
         }
@@ -128,6 +119,7 @@ public final class CompositePostPipeline implements PostPipeline {
 
     @Override
     public void free() {
+        this.samplers.values().forEach(ShaderTextureSource.Binding::close);
         for (PostPipeline pipeline : this.stages) {
             pipeline.free();
         }

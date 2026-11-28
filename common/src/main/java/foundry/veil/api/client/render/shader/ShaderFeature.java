@@ -1,7 +1,7 @@
 package foundry.veil.api.client.render.shader;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.serialization.Codec;
-import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.api.util.EnumCodec;
 import io.github.ocelot.glslprocessor.api.node.GlslTree;
 import org.jetbrains.annotations.ApiStatus;
@@ -59,15 +59,11 @@ public enum ShaderFeature {
      */
     public boolean isSupported() {
         return switch (this) {
-            case COMPUTE -> VeilRenderSystem.computeSupported();
-            case SHADER_STORAGE -> VeilRenderSystem.shaderStorageBufferSupported();
-            case ATOMIC_COUNTER -> VeilRenderSystem.atomicCounterSupported();
-            case BINDLESS_TEXTURE -> VeilRenderSystem.bindlessTextureSupported();
-            case CUBE_MAP_ARRAY -> VeilRenderSystem.textureCubeMapArraySupported();
-            case FLOAT64 -> VeilRenderSystem.gpuShaderFloat64BitSupported();
-            case INT64 -> VeilRenderSystem.gpuShaderInt64BitSupported();
-            case VERTEX_ATTRIBUTE64 -> VeilRenderSystem.vertexAttribute64BitSupported();
-            case TESSELLATION -> VeilRenderSystem.tessellationSupported();
+            // These need descriptor types, texture/view types, vertex formats or stages absent from the public API.
+            case COMPUTE, SHADER_STORAGE, ATOMIC_COUNTER, BINDLESS_TEXTURE, CUBE_MAP_ARRAY, VERTEX_ATTRIBUTE64, TESSELLATION -> false;
+            // Do not query GL from a Vulkan process or infer enabled features from the driver's hardware version.
+            case FLOAT64 -> RenderSystem.getDevice().getDeviceInfo().underlyingExtensions().contains("GL_ARB_gpu_shader_fp64");
+            case INT64 -> RenderSystem.getDevice().getDeviceInfo().underlyingExtensions().contains("GL_ARB_gpu_shader_int64");
         };
     }
 

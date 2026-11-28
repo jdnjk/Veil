@@ -16,7 +16,6 @@ import foundry.veil.api.flare.FlareEffectManager;
 import foundry.veil.api.quasar.particle.ParticleSystemManager;
 import foundry.veil.api.screenshake.ScreenShakeManager;
 import foundry.veil.impl.client.render.dynamicbuffer.DynamicBufferManager;
-import foundry.veil.impl.client.render.dynamicbuffer.VanillaShaderCompiler;
 import foundry.veil.impl.client.render.pipeline.VeilBloomRenderer;
 import foundry.veil.impl.client.render.pipeline.VeilFirstPersonRenderer;
 import foundry.veil.impl.client.render.rendertype.DynamicRenderTypeManager;
@@ -51,7 +50,6 @@ public class VeilRenderer implements ResourceManagerReloadListener {
 
     public static final Identifier COMPOSITE = Veil.veilPath("core/composite");
 
-    private final VanillaShaderCompiler vanillaShaderCompiler;
     private final DynamicBufferManager dynamicBufferManager;
     private final ShaderModificationManager shaderModificationManager;
     private final ShaderInjectionManager shaderInjectionManager;
@@ -70,7 +68,6 @@ public class VeilRenderer implements ResourceManagerReloadListener {
 
     @ApiStatus.Internal
     public VeilRenderer(ReloadableResourceManager resourceManager, Window window) {
-        this.vanillaShaderCompiler = new VanillaShaderCompiler();
         this.dynamicBufferManager = new DynamicBufferManager(window.getWidth(), window.getHeight());
         this.shaderPreDefinitions = new ShaderPreDefinitions();
         this.shaderModificationManager = new ShaderModificationManager();
@@ -121,7 +118,7 @@ public class VeilRenderer implements ResourceManagerReloadListener {
      * @return Whether any change occurred
      */
     public boolean enableBuffers(Identifier name, DynamicBufferType... buffers) {
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         if (buffers.length == 0) {
             return false;
         }
@@ -137,7 +134,7 @@ public class VeilRenderer implements ResourceManagerReloadListener {
      * @return Whether any change occurred
      */
     public boolean disableBuffers(Identifier name, DynamicBufferType... buffers) {
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         if (buffers.length == 0) {
             return false;
         }
@@ -153,7 +150,7 @@ public class VeilRenderer implements ResourceManagerReloadListener {
      * @return Whether any change occurred
      */
     public boolean disableBuffers(Identifier name) {
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         return this.dynamicBufferManager.setActiveBuffers(name, 0);
     }
 
@@ -166,13 +163,6 @@ public class VeilRenderer implements ResourceManagerReloadListener {
      */
     public int getActiveBuffers() {
         return this.dynamicBufferManager.getActiveBuffers();
-    }
-
-    /**
-     * @return The Veil compiler for vanilla shaders
-     */
-    public VanillaShaderCompiler getVanillaShaderCompiler() {
-        return this.vanillaShaderCompiler;
     }
 
     /**

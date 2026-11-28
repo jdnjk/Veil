@@ -4,8 +4,6 @@ import com.google.common.collect.Iterables;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
-import com.mojang.renderpearl.backend.opengl.GlStateManager;
-import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.JsonOps;
 import foundry.veil.Veil;
@@ -15,12 +13,10 @@ import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.api.client.render.VeilRenderer;
 import foundry.veil.api.client.render.ext.VeilDebug;
 import foundry.veil.api.client.render.framebuffer.AdvancedFbo;
-import foundry.veil.api.client.render.framebuffer.FramebufferStack;
 import foundry.veil.api.client.render.framebuffer.VeilFramebuffers;
 import foundry.veil.api.client.render.post.stage.CompositePostPipeline;
 import foundry.veil.api.client.render.profiler.RenderProfilerCounter;
 import foundry.veil.api.client.render.profiler.VeilRenderProfiler;
-import foundry.veil.api.client.render.shader.program.ShaderProgram;
 import foundry.veil.api.event.VeilRenderLevelStageEvent;
 import foundry.veil.impl.client.render.pipeline.PostPipelineContext;
 import foundry.veil.platform.VeilClientPlatform;
@@ -41,8 +37,6 @@ import java.util.*;
 
 import static org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT;
 import static org.lwjgl.opengl.GL11.GL_NEAREST;
-import static org.lwjgl.opengl.GL11C.GL_ALWAYS;
-import static org.lwjgl.opengl.GL11C.GL_LEQUAL;
 
 /**
  * <p>Manages all post pipelines.</p>
@@ -163,33 +157,6 @@ public class PostProcessingManager extends CodecReloadListener<CompositePostPipe
         VeilRenderSystem.renderer().getDynamicBufferManger().setActiveBuffers(POST, this.enabledBuffers);
     }
 
-    private void setup() {
-        VeilRenderProfiler.get().push("veil_post", RenderProfilerCounter.FRAGMENT_SHADER_INVOCATIONS);
-        RenderSystem.enableDepthTest();
-        RenderSystem.depthFunc(GL_ALWAYS);
-        RenderSystem.depthMask(false);
-        RenderSystem.enableBlend();
-        RenderSystem.blendFuncSeparate(GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO, GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO);
-        FramebufferStack.push(POST);
-    }
-
-    private void clear() {
-        ShaderProgram.unbind();
-        RenderSystem.depthFunc(GL_LEQUAL);
-        RenderSystem.disableDepthTest();
-        RenderSystem.depthMask(true);
-        RenderSystem.disableBlend();
-        RenderSystem.defaultBlendFunc();
-        FramebufferStack.pop(POST);
-        VeilRenderProfiler.get().pop();
-    }
-
-    private void clearPipeline() {
-        RenderSystem.colorMask(true, true, true, true);
-        RenderSystem.depthFunc(GL_ALWAYS);
-        RenderSystem.depthMask(false);
-    }
-
     @ApiStatus.Internal
     public void runDefaultPipeline(@Nullable VeilRenderLevelStageEvent.Stage stage) {
         if (this.activePipelines.isEmpty()) {
@@ -206,53 +173,41 @@ public class PostProcessingManager extends CodecReloadListener<CompositePostPipe
         VeilRenderer renderer = VeilRenderSystem.renderer();
         AdvancedFbo postFramebuffer = renderer.getFramebufferManager().getFramebuffer(VeilFramebuffers.POST);
         VeilClientPlatform platform = VeilClient.clientPlatform();
-        this.context.begin();
-        this.setup();
-        int activeTexture = GlStateManager._getActiveTexture();
+        VeilRenderProfiler.get().push("veil_post", RenderProfilerCounter.FRAGMENT_SHADER_INVOCATIONS);
+        try {
+            if (this.pipelinesDirty) {
+                this.pipelinesDirty = false;
+                this.activePipelines.sort(PIPELINE_SORTER);
+            }
+            for (ProfileEntry entry : this.activePipelines) {
+                Identifier id = entry.getPipeline();
+                CompositePostPipeline pipeline = this.pipelines.get(id);
+                if (pipeline == null || pipeline.getRenderStage() != stage) continue;
+                int mask = pipeline.getDynamicBuffersMask();
+                this.enabledBuffers |= mask;
+                if ((renderer.getDynamicBufferManger().getActiveBuffers() & mask) != mask) continue;
 
-        if (this.pipelinesDirty) {
-            this.pipelinesDirty = false;
-            this.activePipelines.sort(PIPELINE_SORTER);
-        }
-        for (ProfileEntry entry : this.activePipelines) {
-            Identifier id = entry.getPipeline();
-            CompositePostPipeline pipeline = this.pipelines.get(id);
-            if (pipeline != null) {
-                this.enabledBuffers |= pipeline.getDynamicBuffersMask();
-                // The buffer hasn't been enabled yet, so wait until next frame
-                if ((renderer.getDynamicBufferManger().getActiveBuffers() & this.enabledBuffers) != this.enabledBuffers) {
-                    continue;
-                }
-
-                // Only draw in the appropriate stage
-                if (pipeline.getRenderStage() != stage) {
-                    continue;
-                }
-
-                platform.preVeilPostProcessing(id, pipeline, this.context);
+                this.context.begin();
                 try {
+                    platform.preVeilPostProcessing(id, pipeline, this.context);
                     pipeline.apply(this.context);
-                    this.clearPipeline();
-                    // Resolve back to main for the next pipeline
                     if (postFramebuffer != null) {
-                        postFramebuffer.resolveToRenderTarget(
-                                Minecraft.getInstance().getMainRenderTarget(),
-                                GL_COLOR_BUFFER_BIT,
-                                GL_NEAREST
-                        );
+                        postFramebuffer.resolveToRenderTarget(Minecraft.getInstance().gameRenderer.mainRenderTarget(), GL_COLOR_BUFFER_BIT, GL_NEAREST);
                     }
                 } catch (Exception e) {
                     Veil.LOGGER.error("Error running pipeline {}", id, e);
+                } finally {
+                    try {
+                        platform.postVeilPostProcessing(id, pipeline, this.context);
+                    } finally {
+                        this.context.end();
+                    }
                 }
-                platform.postVeilPostProcessing(id, pipeline, this.context);
             }
+        } finally {
+            VeilRenderProfiler.get().pop();
+            debug.popDebugGroup();
         }
-
-        RenderSystem.activeTexture(activeTexture);
-        this.clear();
-        this.context.end();
-
-        debug.popDebugGroup();
     }
 
     /**
@@ -274,32 +229,30 @@ public class PostProcessingManager extends CodecReloadListener<CompositePostPipe
     public void runPipeline(PostPipeline pipeline, boolean resolvePost) {
         VeilRenderer renderer = VeilRenderSystem.renderer();
         if (pipeline instanceof CompositePostPipeline compositePostPipeline) {
-            this.enabledBuffers |= compositePostPipeline.getDynamicBuffersMask();
+            int mask = compositePostPipeline.getDynamicBuffersMask();
+            this.enabledBuffers |= mask;
             // The buffer hasn't been enabled yet, so wait until next frame
-            if ((renderer.getDynamicBufferManger().getActiveBuffers() & this.enabledBuffers) != this.enabledBuffers) {
+            if ((renderer.getDynamicBufferManger().getActiveBuffers() & mask) != mask) {
                 return;
             }
         }
 
         this.context.begin();
-        this.setup();
-        int activeTexture = GlStateManager._getActiveTexture();
-
+        VeilRenderProfiler.get().push("veil_post", RenderProfilerCounter.FRAGMENT_SHADER_INVOCATIONS);
         try {
             pipeline.apply(this.context);
-            this.clearPipeline();
         } catch (Exception e) {
             Veil.LOGGER.error("Error running pipeline {}", pipeline, e);
+            return;
+        } finally {
+            this.context.end();
+            VeilRenderProfiler.get().pop();
         }
-
-        RenderSystem.activeTexture(activeTexture);
-        this.clear();
-        this.context.end();
 
         AdvancedFbo postFramebuffer = resolvePost ? renderer.getFramebufferManager().getFramebuffer(VeilFramebuffers.POST) : null;
         if (postFramebuffer != null) {
             postFramebuffer.resolveToRenderTarget(
-                    Minecraft.getInstance().getMainRenderTarget(),
+                    Minecraft.getInstance().gameRenderer.mainRenderTarget(),
                     GL_COLOR_BUFFER_BIT,
                     GL_NEAREST
             );

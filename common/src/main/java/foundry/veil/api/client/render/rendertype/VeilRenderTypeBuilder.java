@@ -7,6 +7,7 @@ import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
+import foundry.veil.impl.client.render.vertex.MeshRenderTypeDraw;
 import net.minecraft.client.renderer.rendertype.LayeringTransform;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.rendertype.RenderType;
@@ -41,6 +42,7 @@ public final class VeilRenderTypeBuilder {
     private final boolean sortOnUpload;
 
     private @Nullable RenderPipeline basePipeline;
+    private @Nullable Identifier veilShader;
     private @Nullable Identifier vertexShader;
     private @Nullable Identifier fragmentShader;
     private final Map<String, Identifier> textures = new LinkedHashMap<>();
@@ -73,6 +75,7 @@ public final class VeilRenderTypeBuilder {
      */
     public VeilRenderTypeBuilder withPipeline(RenderPipeline pipeline) {
         this.basePipeline = pipeline;
+        this.veilShader = null;
         return this;
     }
 
@@ -83,6 +86,8 @@ public final class VeilRenderTypeBuilder {
      * @return This builder
      */
     public VeilRenderTypeBuilder withShader(Identifier shader) {
+        this.veilShader = shader;
+        this.basePipeline = null;
         this.vertexShader = shader;
         this.fragmentShader = shader;
         return this;
@@ -96,6 +101,8 @@ public final class VeilRenderTypeBuilder {
      * @return This builder
      */
     public VeilRenderTypeBuilder withShader(Identifier vertex, Identifier fragment) {
+        this.basePipeline = null;
+        this.veilShader = null;
         this.vertexShader = vertex;
         this.fragmentShader = fragment;
         return this;
@@ -180,7 +187,7 @@ public final class VeilRenderTypeBuilder {
      */
     public RenderType create() {
         RenderPipeline.Builder pipeline = this.basePipeline != null
-                ? RenderPipeline.builder(this.basePipeline.buildSnippet())
+                ? RenderPipeline.builder(MeshRenderTypeDraw.copyState(this.basePipeline)).withLocation(this.name)
                 : this.createPipelineBuilder();
 
         pipeline.withColorTargetState(this.colorTargetState())
@@ -210,7 +217,9 @@ public final class VeilRenderTypeBuilder {
             case IS_OUTLINE -> RenderSetup.OutlineProperty.IS_OUTLINE;
             case AFFECTS_OUTLINE -> RenderSetup.OutlineProperty.AFFECTS_OUTLINE;
         });
-        return RenderType.create(this.name, setup.createRenderSetup());
+        RenderType type = RenderType.create(this.name, setup.createRenderSetup());
+        if (this.veilShader != null) VeilRenderType.registerShader(type, this.veilShader);
+        return type;
     }
 
     private RenderPipeline.Builder createPipelineBuilder() {

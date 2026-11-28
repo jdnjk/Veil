@@ -1,38 +1,37 @@
 package foundry.veil.api.client.render.texture;
 
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.textures.AddressMode;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import foundry.veil.api.client.color.Color;
-import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.api.util.EnumCodec;
 import it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import org.jetbrains.annotations.Nullable;
-import org.lwjgl.system.MemoryStack;
 
 import java.util.Optional;
+import java.util.OptionalDouble;
 
-import static org.lwjgl.opengl.ARBDirectStateAccess.*;
-import static org.lwjgl.opengl.ARBTextureFilterAnisotropic.GL_TEXTURE_MAX_ANISOTROPY;
 import static org.lwjgl.opengl.GL11C.*;
 import static org.lwjgl.opengl.GL12C.GL_CLAMP_TO_EDGE;
-import static org.lwjgl.opengl.GL12C.GL_TEXTURE_WRAP_R;
 import static org.lwjgl.opengl.GL13C.GL_CLAMP_TO_BORDER;
-import static org.lwjgl.opengl.GL14C.*;
-import static org.lwjgl.opengl.GL30C.GL_COMPARE_REF_TO_TEXTURE;
-import static org.lwjgl.opengl.GL32C.GL_TEXTURE_CUBE_MAP_SEAMLESS;
-import static org.lwjgl.opengl.GL33C.glTexParameterIiv;
-import static org.lwjgl.opengl.GL33C.glTexParameterIuiv;
 import static org.lwjgl.opengl.GL44C.GL_MIRROR_CLAMP_TO_EDGE;
 
 /**
  * Specifies the full texture filter state of a texture or sampler object.
  *
+ * <p>Since Minecraft 26.3 filtering is no longer global GL state. Use {@link #createSampler()} to bake this filter into
+ * a {@link GpuSampler} that can be bound to a render pass. Mipmap selection is part of the sampler, so {@link #mipmap()}
+ * controls whether mip levels are used at all.</p>
+ *
  * @param blur            Whether to blur the image
  * @param mipmap          Whether to respect the mipmap levels of the image
  * @param anisotropy      Sets the anisotropic filtering value. Any value >1 is considered to be enabled. Set to {@link Float#MAX_VALUE} to set to the platform maximum
- * @param compareFunction The depth compare function to use or <code>null</code> for default
+ * @param compareFunction The depth compare function to use or <code>null</code> for default. Kept for data compatibility, no longer representable as sampler state
  * @param wrapX           The clamping for the X axis on the texture
  * @param wrapY           The clamping for the Y axis on the texture
  * @param wrapZ           The clamping for the Z axis on the texture
@@ -105,147 +104,54 @@ public record TextureFilter(boolean blur,
 
     @Override
     public float anisotropy() {
-        return Math.min(this.anisotropy, VeilRenderSystem.maxTextureAnisotropy());
+        return Math.min(this.anisotropy, RenderSystem.getDevice().getDeviceInfo().limits().maxAnisotropy());
     }
 
     /**
-     * @return The OpenGl filter to use when making the image smaller (minification)
+     * @return The filter to use when making the image smaller (minification)
      */
-    public int minFilter() {
-        if (this.blur) {
-            return this.mipmap ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR;
-        } else {
-            return this.mipmap ? GL_NEAREST_MIPMAP_LINEAR : GL_NEAREST;
-        }
+    public FilterMode minFilter() {
+        return this.blur ? FilterMode.LINEAR : FilterMode.NEAREST;
     }
 
     /**
-     * @return The OpenGl filter to use when making the image larger (magnification)
+     * @return The filter to use when making the image larger (magnification)
      */
-    public int magFilter() {
-        return this.blur ? GL_LINEAR : GL_NEAREST;
+    public FilterMode magFilter() {
+        return this.blur ? FilterMode.LINEAR : FilterMode.NEAREST;
     }
 
     /**
-     * Applies the filtering options to the specified texture target.
+     * @return The address mode for the X axis. Modes that RenderPearl does not support fall back to
+     * {@link AddressMode#CLAMP_TO_EDGE}
+     */
+    public AddressMode addressModeX() {
+        return this.wrapX.toAddressMode();
+    }
+
+    /**
+     * @return The address mode for the Y axis. Modes that RenderPearl does not support fall back to
+     * {@link AddressMode#CLAMP_TO_EDGE}
+     */
+    public AddressMode addressModeY() {
+        return this.wrapY.toAddressMode();
+    }
+
+    /**
+     * Creates a new sampler object matching this filter.
+     * <p><b>NOTE: The returned sampler is owned by the caller and must be closed.</b></p>
      *
-     * @param target The target to apply filtering to
+     * @return A new sampler with this filter state
      */
-    public void applyToTextureTarget(int target) {
-        glTexParameteri(target, GL_TEXTURE_MIN_FILTER, this.minFilter());
-        glTexParameteri(target, GL_TEXTURE_MAG_FILTER, this.magFilter());
-
-        if (VeilRenderSystem.textureAnisotropySupported()) {
-            glTexParameterf(target, GL_TEXTURE_MAX_ANISOTROPY, this.anisotropy());
-        }
-
-        if (this.compareFunction != null) {
-            glTexParameteri(target, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
-            glTexParameteri(target, GL_TEXTURE_COMPARE_FUNC, this.compareFunction.id);
-        } else {
-            glTexParameteri(target, GL_TEXTURE_COMPARE_MODE, GL_NONE);
-        }
-
-        glTexParameteri(target, GL_TEXTURE_WRAP_S, this.wrapX.id);
-        glTexParameteri(target, GL_TEXTURE_WRAP_T, this.wrapY.id);
-        glTexParameteri(target, GL_TEXTURE_WRAP_R, this.wrapZ.id);
-
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            switch (this.borderType) {
-                case FLOAT -> glTexParameterfv(
-                        target,
-                        GL_TEXTURE_BORDER_COLOR,
-                        stack.floats(
-                                ((this.borderColor >> 16) & 0xFF) / 255.0F,
-                                ((this.borderColor >> 8) & 0xFF) / 255.0F,
-                                (this.borderColor & 0xFF) / 255.0F,
-                                ((this.borderColor >> 24) & 0xFF) / 255.0F
-                        ));
-                case INT -> glTexParameterIiv(
-                        target,
-                        GL_TEXTURE_BORDER_COLOR,
-                        stack.ints(
-                                (this.borderColor >> 16) & 0xFF,
-                                (this.borderColor >> 8) & 0xFF,
-                                this.borderColor & 0xFF,
-                                (this.borderColor >> 24) & 0xFF
-                        ));
-                case UINT -> glTexParameterIuiv(
-                        target,
-                        GL_TEXTURE_BORDER_COLOR,
-                        stack.ints(
-                                (this.borderColor >> 16) & 0xFF,
-                                (this.borderColor >> 8) & 0xFF,
-                                this.borderColor & 0xFF,
-                                (this.borderColor >> 24) & 0xFF
-                        ));
-            }
-        }
-
-        if (VeilRenderSystem.textureCubeMapSeamlessSupported()) {
-            glTexParameteri(target, GL_TEXTURE_CUBE_MAP_SEAMLESS, this.seamless ? 1 : 0);
-        }
-    }
-
-    /**
-     * Applies the filtering options to the specified texture object. Only valid if {@link VeilRenderSystem#directStateAccessSupported()} is <code>true</code>.
-     *
-     * @param texture The texture to apply filtering to
-     */
-    public void applyToTexture(int texture) {
-        glTextureParameteri(texture, GL_TEXTURE_MIN_FILTER, this.minFilter());
-        glTextureParameteri(texture, GL_TEXTURE_MAG_FILTER, this.magFilter());
-
-        if (VeilRenderSystem.textureAnisotropySupported()) {
-            glTextureParameterf(texture, GL_TEXTURE_MAX_ANISOTROPY, this.anisotropy());
-        }
-
-        if (this.compareFunction != null) {
-            glTextureParameteri(texture, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
-            glTextureParameteri(texture, GL_TEXTURE_COMPARE_FUNC, this.compareFunction.id);
-        } else {
-            glTextureParameteri(texture, GL_TEXTURE_COMPARE_MODE, GL_NONE);
-        }
-
-        glTextureParameteri(texture, GL_TEXTURE_WRAP_S, this.wrapX.id);
-        glTextureParameteri(texture, GL_TEXTURE_WRAP_T, this.wrapY.id);
-        glTextureParameteri(texture, GL_TEXTURE_WRAP_R, this.wrapZ.id);
-
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            switch (this.borderType) {
-                case FLOAT -> glTextureParameterfv(
-                        texture,
-                        GL_TEXTURE_BORDER_COLOR,
-                        stack.floats(
-                                ((this.borderColor >> 16) & 0xFF) / 255.0F,
-                                ((this.borderColor >> 8) & 0xFF) / 255.0F,
-                                (this.borderColor & 0xFF) / 255.0F,
-                                ((this.borderColor >> 24) & 0xFF) / 255.0F
-                        ));
-                case INT -> glTextureParameterIiv(
-                        texture,
-                        GL_TEXTURE_BORDER_COLOR,
-                        stack.ints(
-                                (this.borderColor >> 16) & 0xFF,
-                                (this.borderColor >> 8) & 0xFF,
-                                this.borderColor & 0xFF,
-                                (this.borderColor >> 24) & 0xFF
-                        ));
-                case UINT -> glTextureParameterIuiv(
-                        texture,
-                        GL_TEXTURE_BORDER_COLOR,
-                        stack.ints(
-                                (this.borderColor >> 16) & 0xFF,
-                                (this.borderColor >> 8) & 0xFF,
-                                this.borderColor & 0xFF,
-                                (this.borderColor >> 24) & 0xFF
-                        ));
-            }
-        }
-
-        if (VeilRenderSystem.textureCubeMapSeamlessSupported()) {
-            glTextureParameteri(texture, GL_TEXTURE_CUBE_MAP_SEAMLESS, this.seamless ? 1 : 0);
-        }
+    public GpuSampler createSampler() {
+        RenderSystem.assertOnRenderThread();
+        return RenderSystem.getDevice().createSampler(
+                this.addressModeX(),
+                this.addressModeY(),
+                this.minFilter(),
+                this.magFilter(),
+                Math.max(1, (int) this.anisotropy()),
+                this.mipmap ? OptionalDouble.empty() : OptionalDouble.of(0.0));
     }
 
     /**
@@ -312,7 +218,14 @@ public record TextureFilter(boolean blur,
          * @return The OpenGL id of this wrap mode
          */
         public int getId() {
-            return this == MIRROR_CLAMP_TO_EDGE && !VeilRenderSystem.textureMirrorClampToEdgeSupported() ? GL_CLAMP_TO_EDGE : this.id;
+            return this.id;
+        }
+
+        /**
+         * @return The RenderPearl address mode closest to this wrap mode
+         */
+        public AddressMode toAddressMode() {
+            return this == REPEAT ? AddressMode.REPEAT : AddressMode.CLAMP_TO_EDGE;
         }
     }
 

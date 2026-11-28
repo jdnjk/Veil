@@ -17,5 +17,6 @@ public interface BakedShell extends NativeResource {
 
     Collection<FlareBakedQuad> getQuads();
 
+    /** The shell's persistent indexed mesh, lazily uploaded on the render thread. Borrowed until {@link #free()}. */
     VertexArray getVertexArray();
 }

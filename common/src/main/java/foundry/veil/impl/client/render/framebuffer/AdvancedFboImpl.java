@@ -2,120 +2,88 @@ package foundry.veil.impl.client.render.framebuffer;
 
 import com.google.common.base.Suppliers;
 import com.mojang.blaze3d.pipeline.RenderTarget;
-import com.mojang.blaze3d.pipeline.TextureTarget;
-import com.mojang.renderpearl.backend.opengl.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
-import foundry.veil.api.client.render.VeilRenderBridge;
-import foundry.veil.api.client.render.VeilRenderSystem;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.commands.CommandEncoder;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.commands.RenderPassDescriptor;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import foundry.veil.Veil;
 import foundry.veil.api.client.render.framebuffer.AdvancedFbo;
 import foundry.veil.api.client.render.framebuffer.AdvancedFboAttachment;
 import net.minecraft.client.Minecraft;
-import org.apache.commons.lang3.Validate;
+import net.minecraft.client.renderer.BindGroupLayouts;
+import net.minecraft.client.renderer.RenderPipelines;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Vector4f;
 
-import java.util.Map;
+import java.util.HashSet;
+import java.util.EnumMap;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
 
-import static org.lwjgl.opengl.ARBDirectStateAccess.glTextureParameteri;
-import static org.lwjgl.opengl.GL11C.GL_OUT_OF_MEMORY;
 import static org.lwjgl.opengl.GL30C.*;
 
 /**
- * Default implementation of {@link AdvancedFbo}.
- *
- * @author Ocelot
+ * A framebuffer describes render pass attachments; it has no native framebuffer name.
  */
 @ApiStatus.Internal
-public abstract class AdvancedFboImpl implements AdvancedFbo {
+public class AdvancedFboImpl implements AdvancedFbo {
 
-    protected static final Map<Integer, String> ERRORS = Map.of(
-            GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT, "GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT",
-            GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT, "GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT",
-            GL_FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER, "GL_FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER",
-            GL_FRAMEBUFFER_INCOMPLETE_READ_BUFFER, "GL_FRAMEBUFFER_INCOMPLETE_READ_BUFFER",
-            GL_FRAMEBUFFER_UNSUPPORTED, "GL_FRAMEBUFFER_UNSUPPORTED",
-            GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE, "GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE",
-            GL_FRAMEBUFFER_UNDEFINED, "GL_FRAMEBUFFER_UNDEFINED",
-            GL_OUT_OF_MEMORY, "GL_OUT_OF_MEMORY"
-    );
+    public static final Supplier<AdvancedFbo> MAIN_WRAPPER = Suppliers.memoize(() -> new RenderTargetFbo(() -> Minecraft.getInstance().gameRenderer.mainRenderTarget()));
+    private static final EnumMap<GpuFormat, RenderPipeline> COLOR_BLITS = new EnumMap<>(GpuFormat.class);
 
-    public static final Supplier<AdvancedFbo> MAIN_WRAPPER = Suppliers.memoize(() -> VeilRenderBridge.wrap(Minecraft.getInstance()::getMainRenderTarget));
+    private final int width;
+    private final int height;
+    private final AdvancedFboAttachment[] colors;
+    private final @Nullable AdvancedFboAttachment depth;
+    private final @Nullable String label;
+    private int[] drawBuffers;
+    private boolean created;
+    private @Nullable Wrapper wrapper;
 
-    protected int id;
-    protected final int width;
-    protected final int height;
-    protected final AdvancedFboAttachment[] colorAttachments;
-    protected final AdvancedFboAttachment depthAttachment;
-    protected final boolean hasStencil;
-    protected final String debugLabel;
-    protected final int clearMask;
-    protected final int[] drawBuffers;
-    protected int[] currentDrawBuffers;
-    protected final Supplier<Wrapper> wrapper;
-
-    public AdvancedFboImpl(int width, int height, AdvancedFboAttachment[] colorAttachments, @Nullable AdvancedFboAttachment depthAttachment, @Nullable String debugLabel) {
-        this.id = -1;
+    public AdvancedFboImpl(int width, int height, AdvancedFboAttachment[] colors, @Nullable AdvancedFboAttachment depth, @Nullable String label) {
         this.width = width;
         this.height = height;
-        this.colorAttachments = colorAttachments;
-        this.depthAttachment = depthAttachment;
-        this.hasStencil = depthAttachment != null && (depthAttachment.getFormat() == GL_DEPTH_STENCIL || depthAttachment.getFormat() == GL_DEPTH24_STENCIL8 || depthAttachment.getFormat() == GL_DEPTH32F_STENCIL8);
-        this.debugLabel = debugLabel;
-
-        int mask = 0;
-        if (this.hasColorAttachment(0)) {
-            mask |= GL_COLOR_BUFFER_BIT;
-        }
-        if (this.hasDepthAttachment()) {
-            mask |= GL_DEPTH_BUFFER_BIT;
-        }
-        if (this.hasStencilAttachment()) {
-            mask |= GL_STENCIL_BUFFER_BIT;
-        }
-        this.clearMask = mask;
-        this.drawBuffers = IntStream.range(0, this.colorAttachments.length)
-                .map(i -> GL_COLOR_ATTACHMENT0 + i)
-                .toArray();
-        this.wrapper = Suppliers.memoize(() -> new Wrapper(this));
+        this.colors = colors;
+        this.depth = depth;
+        this.label = label;
     }
 
     @Override
-    public void bind(boolean setViewport) {
-        GlStateManager._glBindFramebuffer(GL_FRAMEBUFFER, this.id);
-        if (setViewport) {
-            RenderSystem.viewport(0, 0, this.width, this.height);
-        }
-    }
-
-    @Override
-    public void bindDraw(boolean setViewport) {
-        GlStateManager._glBindFramebuffer(GL_DRAW_FRAMEBUFFER, this.id);
-        if (setViewport) {
-            RenderSystem.viewport(0, 0, this.width, this.height);
+    public void create() {
+        RenderSystem.assertOnRenderThread();
+        if (!this.created) {
+            this.created = true;
+            try {
+                for (var attachment : this.colors) attachment.create();
+                if (this.depth != null) this.depth.create();
+                this.refreshWrapper();
+            } catch (RuntimeException | Error e) {
+                this.free();
+                throw e;
+            }
         }
     }
 
     @Override
     public void free() {
-        if (this.id == -1) {
-            return;
+        if (this.created) {
+            this.created = false;
+            for (var attachment : this.colors) attachment.free();
+            if (this.depth != null) this.depth.free();
+            this.refreshWrapper();
         }
-        glDeleteFramebuffers(this.id);
-        this.id = -1;
-        for (AdvancedFboAttachment attachment : this.colorAttachments) {
-            attachment.free();
-        }
-        if (this.depthAttachment != null) {
-            this.depthAttachment.free();
-        }
-    }
-
-    @Override
-    public int getId() {
-        return this.id;
     }
 
     @Override
@@ -130,163 +98,262 @@ public abstract class AdvancedFboImpl implements AdvancedFbo {
 
     @Override
     public int getColorAttachments() {
-        return this.colorAttachments.length;
+        return this.colors.length;
     }
 
     @Override
-    public int getClearMask() {
-        return this.clearMask;
-    }
-
-    @Override
-    public int[] getDrawBuffers() {
-        return this.drawBuffers;
-    }
-
-    @Override
-    public boolean hasColorAttachment(int attachment) {
-        return attachment >= 0 && attachment < this.colorAttachments.length;
+    public boolean hasColorAttachment(int index) {
+        return index >= 0 && index < this.getColorAttachments();
     }
 
     @Override
     public boolean hasDepthAttachment() {
-        return this.depthAttachment != null;
-    }
-
-    @Override
-    public boolean hasStencilAttachment() {
-        return this.hasStencil;
-    }
-
-    @Override
-    public AdvancedFboAttachment getColorAttachment(int attachment) {
-        Validate.isTrue(this.hasColorAttachment(attachment), "Color attachment " + attachment + " does not exist.");
-        return this.colorAttachments[attachment];
-    }
-
-    @Override
-    public AdvancedFboAttachment getDepthAttachment() {
-        return Objects.requireNonNull(this.depthAttachment, "Depth attachment does not exist.");
+        return this.depth != null;
     }
 
     @Override
     public @Nullable String getDebugLabel() {
-        return this.debugLabel;
+        return this.label;
     }
 
     @Override
-    public Wrapper toRenderTarget() {
-        return this.wrapper.get();
+    public boolean hasStencilAttachment() {
+        var texture = this.getDepthTexture();
+        return texture != null && texture.getFormat().hasStencilAspect();
     }
 
-    @ApiStatus.Internal
-    public static Builder copy(RenderTarget parent) {
-        if (parent instanceof Wrapper wrapper) {
-            AdvancedFbo fbo = wrapper.fbo();
-            return new Builder(fbo.getWidth(), fbo.getHeight()).addAttachments(fbo);
+    @Override
+    public int getClearMask() {
+        // RenderPearl exposes color and depth clears, not stencil clears.
+        return (this.getColorAttachments() > 0 ? GL_COLOR_BUFFER_BIT : 0) | (this.hasDepthAttachment() ? GL_DEPTH_BUFFER_BIT : 0);
+    }
+
+    @Override
+    public int[] getDrawBuffers() {
+        return this.drawBuffers != null ? this.drawBuffers.clone() : IntStream.range(0, this.getColorAttachments()).map(i -> GL_COLOR_ATTACHMENT0 + i).toArray();
+    }
+
+    @Override
+    public void resetDrawBuffers() {
+        this.drawBuffers = null;
+    }
+
+    @Override
+    public void drawBuffers(int... buffers) {
+        if (buffers.length > RenderSystem.getDevice().getDeviceInfo().limits().maxColorAttachments()) {
+            throw new IllegalArgumentException("Too many fragment output slots");
         }
-        return new Builder(parent.width, parent.height).addAttachments(parent);
+        var used = new HashSet<Integer>();
+        for (int buffer : buffers) {
+            if (buffer == GL_NONE) continue;
+            if (!this.hasColorAttachment(buffer - GL_COLOR_ATTACHMENT0) || !used.add(buffer)) {
+                throw new IllegalArgumentException("Invalid or duplicate draw attachment: " + buffer);
+            }
+        }
+        this.drawBuffers = buffers.clone();
+    }
+
+    @Override
+    public AdvancedFboAttachment getColorAttachment(int index) {
+        return this.colors[Objects.checkIndex(index, this.getColorAttachments())];
+    }
+
+    @Override
+    public AdvancedFboAttachment getDepthAttachment() {
+        return Objects.requireNonNull(this.depth, "Depth attachment does not exist");
+    }
+
+    @Override
+    public @Nullable GpuTextureView getColorTextureView(int index) {
+        return this.getColorAttachment(index).getTextureView();
+    }
+
+    @Override
+    public @Nullable GpuTexture getColorTexture(int index) {
+        return this.getColorAttachment(index).getTexture();
+    }
+
+    @Override
+    public @Nullable GpuTextureView getDepthTextureView() {
+        return this.hasDepthAttachment() ? this.getDepthAttachment().getTextureView() : null;
+    }
+
+    @Override
+    public @Nullable GpuTexture getDepthTexture() {
+        return this.hasDepthAttachment() ? this.getDepthAttachment().getTexture() : null;
+    }
+
+    @Override
+    public void clear(float red, float green, float blue, float alpha, float depth, int mask, int... buffers) {
+        RenderSystem.assertOnRenderThread();
+        rejectStencil(mask);
+        var encoder = RenderSystem.getDevice().createCommandEncoder();
+        if ((mask & GL_COLOR_BUFFER_BIT) != 0) {
+            var color = new Vector4f(red, green, blue, alpha);
+            for (int buffer : buffers) {
+                if (buffer == GL_NONE) continue;
+                var view = this.getColorAttachment(buffer - GL_COLOR_ATTACHMENT0).getRenderView();
+                if (view == null) continue;
+                if (view.texture().getMipLevels() == 1 && (view.texture().usage() & GpuTexture.USAGE_COPY_DST) != 0) {
+                    encoder.clearColorTexture(view.texture(), color);
+                } else {
+                    // A texture clear affects every mip; a pass load operation affects only this view.
+                    encoder.createRenderPass(() -> "Clear color attachment", view, Optional.of(color)).close();
+                }
+            }
+        }
+        if ((mask & GL_DEPTH_BUFFER_BIT) != 0 && this.hasDepthAttachment()) {
+            var view = this.getDepthAttachment().getRenderView();
+            if (view != null) {
+                if (view.texture().getMipLevels() == 1 && (view.texture().usage() & GpuTexture.USAGE_COPY_DST) != 0) {
+                    encoder.clearDepthTexture(view.texture(), depth);
+                } else {
+                    encoder.createRenderPass(RenderPassDescriptor.builder(() -> "Clear depth attachment")
+                            .withDepthAttachment(view, OptionalDouble.of(depth)).build()).close();
+                }
+            }
+        }
+    }
+
+    private static void rejectStencil(int mask) {
+        if ((mask & GL_STENCIL_BUFFER_BIT) != 0)
+            throw new UnsupportedOperationException("RenderPearl has no stencil clear or copy operation");
+    }
+
+    @Override
+    public void resolveToAdvancedFbo(AdvancedFbo target, int mask, int filtering) {
+        RenderSystem.assertOnRenderThread();
+        rejectStencil(mask);
+        CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
+        if ((mask & GL_COLOR_BUFFER_BIT) != 0) {
+            int count = Math.min(this.getColorAttachments(), target.getColorAttachments());
+            for (int i = 0; i < count; i++)
+                copy(encoder, this.getColorAttachment(i).getRenderView(), target.getColorAttachment(i).getRenderView(), filtering);
+        }
+        if ((mask & GL_DEPTH_BUFFER_BIT) != 0 && this.hasDepthAttachment() && target.hasDepthAttachment()) {
+            copy(encoder, this.getDepthAttachment().getRenderView(), target.getDepthAttachment().getRenderView(), GL_NEAREST);
+        }
+    }
+
+    @Override
+    public void resolveToRenderTarget(RenderTarget target, int mask, int filtering) {
+        RenderSystem.assertOnRenderThread();
+        rejectStencil(mask);
+        CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
+        if ((mask & GL_COLOR_BUFFER_BIT) != 0 && this.hasColorAttachment(0))
+            copy(encoder, this.getColorAttachment(0).getRenderView(), target.getColorTextureView(), filtering);
+        if ((mask & GL_DEPTH_BUFFER_BIT) != 0 && this.hasDepthAttachment())
+            copy(encoder, this.getDepthAttachment().getRenderView(), target.getDepthTextureView(), GL_NEAREST);
+    }
+
+    private static void copy(CommandEncoder encoder, @Nullable GpuTextureView src, @Nullable GpuTextureView dst, int filter) {
+        if (src == null || dst == null) return;
+        GpuTexture source = src.texture(), target = dst.texture();
+        if (source == target && src.baseMipLevel() == dst.baseMipLevel()) return;
+        if ((source.usage() & GpuTexture.USAGE_COPY_SRC) != 0 && (target.usage() & GpuTexture.USAGE_COPY_DST) != 0
+                && src.baseMipLevel() == dst.baseMipLevel() && src.getWidth(0) == dst.getWidth(0) && src.getHeight(0) == dst.getHeight(0) && source.getFormat() == target.getFormat()) {
+            encoder.copyTextureToTexture(source, target, src.baseMipLevel(), 0, 0, 0, 0, src.getWidth(0), src.getHeight(0));
+            return;
+        }
+        if (source == target || (source.usage() & GpuTexture.USAGE_TEXTURE_BINDING) == 0) {
+            throw new IllegalArgumentException("Scaled blits require a sampleable, non-aliased source");
+        }
+        boolean depth = target.getFormat().hasDepthAspect();
+        if (depth != source.getFormat().hasDepthAspect() || isIntegerColor(source.getFormat()) || isIntegerColor(target.getFormat())) {
+            throw new IllegalArgumentException("Cannot use floating-point blit shader for " + source.getFormat() + " -> " + target.getFormat());
+        }
+        var descriptor = RenderPassDescriptor.builder(() -> "Veil framebuffer blit");
+        var pipeline = depth ? RenderPipelines.BLIT_DEPTH : COLOR_BLITS.computeIfAbsent(target.getFormat(), AdvancedFboImpl::colorBlitPipeline);
+        if (depth) descriptor.withDepthAttachment(dst);
+        else descriptor.withColorAttachment(dst);
+        // Vanilla's fullscreen triangle already uses the backend's render-target UV convention.
+        try (var pass = encoder.createRenderPass(descriptor.build())) {
+            pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
+            RenderSystem.bindDefaultUniforms(pass);
+            pass.setUniform("InSampler", src, RenderSystem.getSamplerCache().getClampToEdge(filter == GL_LINEAR ? FilterMode.LINEAR : FilterMode.NEAREST));
+            pass.draw(3, 1, 0, 0);
+        }
+    }
+
+    private static boolean isIntegerColor(GpuFormat format) {
+        return format == GpuFormat.RGB10A2_UINT || switch (format.componentType()) {
+            case UINT_8, UINT_16, UINT_32, SINT_8, SINT_16, SINT_32 -> true;
+            default -> false;
+        };
+    }
+
+    private static RenderPipeline colorBlitPipeline(GpuFormat format) {
+        return RenderPipeline.builder().withLocation(Veil.veilPath("pipeline/blit/" + format.name().toLowerCase(Locale.ROOT)))
+                .withVertexShader("core/screenquad").withFragmentShader("core/blit_screen")
+                .withBindGroupLayout(BindGroupLayouts.GLOBALS).withBindGroupLayout(BindGroupLayouts.IN_SAMPLER)
+                .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+                .withColorTargetState(new ColorTargetState(Optional.empty(), format, ColorTargetState.WRITE_ALL)).build();
+    }
+
+    @Override
+    public void setColorAttachmentTexture(int index, @Nullable GpuTextureView view, int layer) {
+        AdvancedFbo.super.setColorAttachmentTexture(index, view, layer);
+        this.refreshWrapper();
+    }
+
+    @Override
+    public void setDepthAttachmentTexture(@Nullable GpuTextureView view, int layer) {
+        AdvancedFbo.super.setDepthAttachmentTexture(view, layer);
+        this.refreshWrapper();
+    }
+
+    private void refreshWrapper() {
+        if (this.wrapper != null) this.wrapper.refresh();
+    }
+
+    @Override
+    public RenderTarget toRenderTarget() {
+        if (this.wrapper == null) this.wrapper = new Wrapper(this);
+        return this.wrapper;
+    }
+
+    public static Builder copy(RenderTarget parent) {
+        return parent instanceof Wrapper wrapper ? AdvancedFbo.copy(wrapper.fbo) : new Builder(parent.width, parent.height).addAttachments(parent);
     }
 
     /**
-     * A vanilla {@link RenderTarget} wrapper of the {@link AdvancedFboImpl}.
-     *
-     * @author Ocelot
-     * @see AdvancedFbo
-     * @since 3.0.0
+     * Borrowed vanilla facade. Vanilla copy/blit methods read the backing fields directly.
      */
-    public static class Wrapper extends TextureTarget {
+    public static final class Wrapper extends RenderTarget {
+        private final AdvancedFbo fbo;
 
-        private final float[] clearChannels = new float[]{1.0F, 1.0F, 1.0F, 0.0F};
-
-        private final AdvancedFboImpl fbo;
-
-        private Wrapper(AdvancedFboImpl fbo) {
-            super(fbo.width, fbo.height, fbo.hasDepthAttachment(), Minecraft.ON_OSX);
+        private Wrapper(AdvancedFbo fbo) {
+            super(fbo.getDebugLabel(), fbo.hasColorAttachment(0) && fbo.getColorTexture(0) != null ? fbo.getColorTexture(0).getFormat() : null,
+                    fbo.getDepthTexture() != null ? fbo.getDepthTexture().getFormat() : null);
             this.fbo = fbo;
+            this.refresh();
+        }
+
+        private void refresh() {
             this.width = this.fbo.getWidth();
             this.height = this.fbo.getHeight();
-            this.viewWidth = this.width;
-            this.viewHeight = this.height;
-            this.frameBufferId = this.fbo.id;
-            this.colorTextureId = this.fbo.isColorTextureAttachment(0) ? this.fbo.getColorTextureAttachment(0).getId() : 0;
-            this.depthBufferId = this.fbo.isDepthTextureAttachment() ? this.fbo.getDepthTextureAttachment().getId() : 0;
+            this.colorTextureView = this.fbo.hasColorAttachment(0) ? this.fbo.getColorAttachment(0).getRenderView() : null;
+            this.colorTexture = this.colorTextureView != null ? this.colorTextureView.texture() : null;
+            this.depthTextureView = this.fbo.hasDepthAttachment() ? this.fbo.getDepthAttachment().getRenderView() : null;
+            this.depthTexture = this.depthTextureView != null ? this.depthTextureView.texture() : null;
         }
 
         @Override
-        public void resize(int width, int height, boolean onMac) {
+        public boolean hasDepth() {
+            return this.depthTexture != null;
+        }
+
+        @Override
+        public void createBuffers(int width, int height) {
+            throw new UnsupportedOperationException("Resize the owning AdvancedFbo");
         }
 
         @Override
         public void destroyBuffers() {
-            throw new UnsupportedOperationException("Cannot destroy advanced fbo from wrapper");
+            throw new UnsupportedOperationException("Free the owning AdvancedFbo");
         }
 
-        @Override
-        public void createBuffers(int width, int height, boolean onMac) {
-        }
-
-        @Override
-        public void setFilterMode(int framebufferFilter) {
-            this.filterMode = framebufferFilter;
-            if (VeilRenderSystem.directStateAccessSupported()) {
-                for (int i = 0; i < this.fbo.getColorAttachments(); i++) {
-                    int texture = this.fbo.getColorTextureAttachment(i).getId();
-                    glTextureParameteri(texture, GL_TEXTURE_MIN_FILTER, framebufferFilter);
-                    glTextureParameteri(texture, GL_TEXTURE_MAG_FILTER, framebufferFilter);
-                    glTextureParameteri(texture, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-                    glTextureParameteri(texture, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-                }
-            } else {
-                for (int i = 0; i < this.fbo.getColorAttachments(); i++) {
-                    this.fbo.getColorAttachment(i).bindAttachment();
-                    GlStateManager._texParameter(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, framebufferFilter);
-                    GlStateManager._texParameter(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, framebufferFilter);
-                    GlStateManager._texParameter(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-                    GlStateManager._texParameter(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-                }
-                GlStateManager._bindTexture(0);
-            }
-        }
-
-        @Override
-        public void setClearColor(float red, float green, float blue, float alpha) {
-            super.setClearColor(red, green, blue, alpha);
-            this.clearChannels[0] = red;
-            this.clearChannels[1] = green;
-            this.clearChannels[2] = blue;
-            this.clearChannels[3] = alpha;
-        }
-
-        @Override
-        public void clear(boolean clearError) {
-            RenderSystem.assertOnRenderThreadOrInit();
-            this.fbo.clear(this.clearChannels[0], this.clearChannels[1], this.clearChannels[2], this.clearChannels[3], this.fbo.getClearMask());
-        }
-
-        @Override
-        public void bindRead() {
-            if (this.fbo.hasColorAttachment(0)) {
-                this.fbo.getColorAttachment(0).bindAttachment();
-            }
-        }
-
-        @Override
-        public void unbindRead() {
-            if (this.fbo.hasColorAttachment(0)) {
-                this.fbo.getColorAttachment(0).unbindAttachment();
-            }
-        }
-
-        @Override
-        public void bindWrite(boolean setViewport) {
-            this.fbo.bind(setViewport);
-        }
-
-        /**
-         * @return The backing advanced fbo
-         */
-        public AdvancedFboImpl fbo() {
+        public AdvancedFbo fbo() {
             return this.fbo;
         }
     }

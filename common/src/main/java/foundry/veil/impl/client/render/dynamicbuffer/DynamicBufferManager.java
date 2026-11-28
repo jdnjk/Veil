@@ -1,159 +1,124 @@
 package foundry.veil.impl.client.render.dynamicbuffer;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
-import com.mojang.renderpearl.backend.opengl.GlStateManager;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import foundry.veil.Veil;
 import foundry.veil.VeilClient;
 import foundry.veil.api.client.render.VeilRenderSystem;
-import foundry.veil.api.client.render.VeilRenderer;
 import foundry.veil.api.client.render.dynamicbuffer.DynamicBufferType;
 import foundry.veil.api.client.render.dynamicbuffer.DynamicBuffersChange;
 import foundry.veil.api.client.render.framebuffer.AdvancedFbo;
-import foundry.veil.api.client.render.framebuffer.FramebufferManager;
+import foundry.veil.api.client.render.framebuffer.FramebufferAttachmentDefinition.Format;
+import foundry.veil.api.client.render.framebuffer.FramebufferStack;
 import foundry.veil.ext.RenderTargetExtension;
-import foundry.veil.ext.ShaderInstanceExtension;
-import foundry.veil.mixin.dynamicbuffer.accessor.DynamicBufferGameRendererAccessor;
 import it.unimi.dsi.fastutil.objects.Object2IntArrayMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.ShaderInstance;
-import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
 import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
-import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.NativeResource;
 
-import java.nio.IntBuffer;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.stream.IntStream;
 
-import static org.lwjgl.opengl.GL11C.*;
-import static org.lwjgl.opengl.GL12C.*;
-import static org.lwjgl.opengl.GL14C.GL_TEXTURE_LOD_BIAS;
-import static org.lwjgl.opengl.GL30C.*;
+import static org.lwjgl.opengl.GL30C.GL_COLOR_ATTACHMENT1;
+import static org.lwjgl.opengl.GL30C.GL_COLOR_BUFFER_BIT;
 
+/**
+ * Adds packed MRT outputs to a vanilla or Veil render target without taking ownership of its color/depth attachments.
+ */
 @ApiStatus.Internal
 public class DynamicBufferManager implements NativeResource {
-
     public static final Identifier MAIN_WRAPPER = Veil.veilPath("dynamic_main");
-    private static final DynamicBufferType[] BUFFERS = DynamicBufferType.values();
-    private static final long MAX_SHADER_COMPILE_TIME_NS = 2 * 1_000_000; // millisecond -> nanosecond
 
+    private final Object2IntMap<Identifier> activeBufferLayers = new Object2IntArrayMap<>();
+    private final Map<Identifier, AdvancedFbo> framebuffers = new HashMap<>();
+    private final List<AdvancedFbo> dynamicFramebuffers = new ArrayList<>();
+    private int width;
+    private int height;
     private int activeBuffers;
-    private final Object2IntMap<Identifier> activeBufferLayers;
+    private DynamicBufferType[] outputs = {};
+    private int[] clearBuffers = {};
     private boolean enabled;
-    private final int[] clearBuffers;
-    private final Map<Identifier, AdvancedFbo> framebuffers;
-    private final List<AdvancedFbo> dynamicFramebuffers;
-    private final EnumMap<DynamicBufferType, DynamicBuffer> dynamicBuffers;
-    private final Set<ShaderInstance> swapShaders;
     private int dynamicFboPointer;
+    private @Nullable AdvancedFbo shared;
 
     public DynamicBufferManager(int width, int height) {
-        this.activeBuffers = 0;
-        this.activeBufferLayers = new Object2IntArrayMap<>();
-        this.enabled = false;
-        this.clearBuffers = Arrays.stream(DynamicBufferType.values()).mapToInt(type -> GL_COLOR_ATTACHMENT1 + type.ordinal()).toArray();
-        this.framebuffers = new HashMap<>();
-        this.dynamicFramebuffers = new ArrayList<>();
-        this.dynamicBuffers = new EnumMap<>(DynamicBufferType.class);
-        this.swapShaders = new HashSet<>();
-
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            IntBuffer textures = stack.mallocInt(DynamicBufferType.values().length);
-            glGenTextures(textures);
-            for (DynamicBufferType value : DynamicBufferType.values()) {
-                DynamicBuffer buffer = new DynamicBuffer(value, textures.get(value.ordinal()));
-                buffer.init(width, height);
-                this.dynamicBuffers.put(value, buffer);
-            }
-        }
+        this.width = width;
+        this.height = height;
     }
 
     private void deleteFramebuffers() {
-        FramebufferManager framebufferManager = VeilRenderSystem.renderer().getFramebufferManager();
-        for (Map.Entry<Identifier, AdvancedFbo> entry : this.framebuffers.entrySet()) {
-            entry.getValue().free();
-            framebufferManager.removeFramebuffer(entry.getKey());
-        }
-        this.framebuffers.clear();
-        for (AdvancedFbo fbo : this.dynamicFramebuffers) {
+        this.framebuffers.forEach((name, fbo) -> {
+            var manager = VeilRenderSystem.renderer().getFramebufferManager();
+            if (manager.getFramebuffer(name) == fbo) manager.removeFramebuffer(name);
             fbo.free();
-        }
+        });
+        this.framebuffers.clear();
+        this.dynamicFramebuffers.forEach(AdvancedFbo::free);
         this.dynamicFramebuffers.clear();
         this.dynamicFboPointer = 0;
+        if (this.shared != null) {
+            this.shared.free();
+            this.shared = null;
+        }
     }
 
     public int getActiveBuffers(Identifier name) {
-        return this.activeBufferLayers.getOrDefault(name, 0);
+        return this.activeBufferLayers.getInt(name);
     }
 
     public int getActiveBuffers() {
         return this.activeBuffers;
     }
 
-    public int getBufferTexture(DynamicBufferType buffer) {
-        if ((this.activeBuffers & buffer.getMask()) != 0) {
-            int index = 1 + Integer.bitCount(this.activeBuffers & (buffer.getMask() - 1));
-            int texture = ((RenderTargetExtension) Minecraft.getInstance().getMainRenderTarget()).veil$getTexture(index);
-            if (texture != 0) {
-                return texture;
-            }
-            return this.dynamicBuffers.get(buffer).textureId;
-        }
-        return MissingTextureAtlasSprite.getTexture().getId();
+    /**
+     * Borrowed view, valid until resize, layer change, or the owning target is released.
+     */
+    public @Nullable GpuTextureView getBufferTexture(DynamicBufferType type) {
+        if ((this.activeBuffers & type.getMask()) == 0) return null;
+        int index = Integer.bitCount(this.activeBuffers & (type.getMask() - 1));
+        RenderTarget main = Minecraft.getInstance().gameRenderer.mainRenderTarget();
+        AdvancedFbo wrapped = ((RenderTargetExtension) main).veil$getWrapper();
+        if (hasOutput(wrapped, index, type)) return wrapped.getColorTextureView(index + 1);
+        // A non-window-sized named target has its own outputs instead of using shared textures.
+        AdvancedFbo draw = FramebufferStack.getDrawFramebuffer();
+        if (hasOutput(draw, index, type)) return draw.getColorTextureView(index + 1);
+        return this.shared().getColorTextureView(index);
     }
 
-    public boolean setActiveBuffers(Identifier name, int activeBuffers) {
-        if (Veil.IRIS) {
-            return false;
-        }
+    private static boolean hasOutput(@Nullable AdvancedFbo fbo, int index, DynamicBufferType type) {
+        return fbo != null && fbo.hasColorAttachment(index + 1) && type.getSourceName().equals(fbo.getColorAttachment(index + 1).getName());
+    }
 
-        int buffers = this.activeBufferLayers.getOrDefault(name, 0);
-        if (buffers == activeBuffers) {
-            return false;
+    public boolean setActiveBuffers(Identifier name, int mask) {
+        if (Veil.IRIS || this.activeBufferLayers.getInt(name) == mask) return false;
+        if ((mask & ~DynamicBufferType.encode(DynamicBufferType.values())) != 0)
+            throw new IllegalArgumentException("Unknown dynamic buffer bits: " + mask);
+        int flags = mask;
+        for (var entry : this.activeBufferLayers.object2IntEntrySet()) {
+            if (!entry.getKey().equals(name)) flags |= entry.getIntValue();
         }
+        if (1 + Integer.bitCount(flags) > RenderSystem.getDevice().getDeviceInfo().limits().maxColorAttachments()) {
+            throw new IllegalArgumentException("Not enough color attachments for requested dynamic buffers");
+        }
+        if (mask == 0) this.activeBufferLayers.removeInt(name);
+        else this.activeBufferLayers.put(name, mask);
+        int previous = this.activeBuffers;
+        if (flags == previous) return false;
 
-        if (activeBuffers == 0) {
-            this.activeBufferLayers.removeInt(name);
-        } else {
-            this.activeBufferLayers.put(name, activeBuffers);
-        }
-
-        int flags = 0;
-        for (int value : this.activeBufferLayers.values()) {
-            flags |= value;
-        }
-        if (flags == this.activeBuffers) {
-            return false;
-        }
-
-        int oldActiveBuffers = this.activeBuffers;
-        this.activeBuffers = flags;
         this.deleteFramebuffers();
-
-        VeilRenderer renderer = VeilRenderSystem.renderer();
-        this.swapShaders.clear();
-
-        DynamicBufferGameRendererAccessor accessor = (DynamicBufferGameRendererAccessor) Minecraft.getInstance().gameRenderer;
-        for (ShaderInstance shader : accessor.getShaders().values()) {
-            if (((ShaderInstanceExtension) shader).veil$swapBuffers(this.activeBuffers)) {
-                this.swapShaders.add(shader);
-            }
-        }
-        if (!this.swapShaders.isEmpty()) {
-            renderer.getVanillaShaderCompiler().reload(this.swapShaders);
-        }
-
-        try {
-            renderer.getShaderManager().setActiveBuffers(activeBuffers);
-        } catch (RuntimeException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
-
-        VeilClient.clientPlatform().onVeilDynamicBuffersChanged(new DynamicBuffersChange(oldActiveBuffers, this.activeBuffers));
+        this.activeBuffers = flags;
+        this.outputs = DynamicBufferType.decode(flags);
+        this.clearBuffers = IntStream.range(0, this.outputs.length).map(i -> GL_COLOR_ATTACHMENT1 + i).toArray();
+        VeilRenderSystem.renderer().getShaderManager().setActiveBuffers(flags);
+        VeilClient.clientPlatform().onVeilDynamicBuffersChanged(new DynamicBuffersChange(previous, flags));
         return true;
     }
 
@@ -162,228 +127,129 @@ public class DynamicBufferManager implements NativeResource {
     }
 
     public void setEnabled(boolean enabled) {
-        if (!Veil.IRIS) {
-            this.enabled = enabled;
-        }
+        this.enabled = enabled && !Veil.IRIS;
     }
 
     @Override
     public void free() {
         this.deleteFramebuffers();
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            IntBuffer textures = stack.mallocInt(this.dynamicBuffers.size());
-            for (DynamicBuffer buffer : this.dynamicBuffers.values()) {
-                textures.put(buffer.textureId);
-            }
-            textures.rewind();
-            glDeleteTextures(textures);
+    }
+
+    private void addDynamicTextures(AdvancedFbo.Builder builder) {
+        for (DynamicBufferType type : this.outputs) {
+            // Three-component color attachments are not generally renderable on Vulkan devices.
+            Format format = switch (type) {
+                case NORMAL -> Format.RGBA8_SNORM;
+                case LIGHT_COLOR -> Format.RGBA8;
+                default -> Format.fromInternalFormat(type.getInternalFormat(), false);
+            };
+            builder.setFormat(format).setName(type.getSourceName()).addColorTextureBuffer();
         }
-        this.dynamicBuffers.clear();
+    }
+
+    private AdvancedFbo shared() {
+        if (this.shared == null) {
+            var builder = AdvancedFbo.withSize(this.width, this.height).setDebugLabel("Veil dynamic outputs");
+            this.addDynamicTextures(builder);
+            this.shared = builder.build(true);
+            this.shared.clear();
+        }
+        return this.shared;
     }
 
     /**
-     * Sets up the rendering state for the specified target.
-     *
-     * @param name         The name of the framebuffer
-     * @param renderTarget The render target to wrap or <code>null</code> to free
-     * @param setViewport  Whether the viewport should also be set
+     * Obtain the MRT to pass to createRenderPass for a vanilla draw (without changing logical binding).
      */
-    public void setupRenderState(Identifier name, @Nullable RenderTarget renderTarget, boolean setViewport) {
-        if (!this.isEnabled()) {
-            return;
+    public AdvancedFbo getRenderTargetFbo(Identifier name, RenderTarget target) {
+        if (!this.isEnabled()) throw new IllegalStateException("Dynamic buffers are not enabled for this draw");
+        var color = Objects.requireNonNull(target.getColorTextureView(), "Dynamic outputs require a primary color attachment");
+        var depth = target.getDepthTextureView();
+        AdvancedFbo old = this.framebuffers.get(name);
+        if (old != null && old.getWidth() == target.width && old.getHeight() == target.height && old.hasDepthAttachment() == (depth != null)) {
+            old.setColorAttachmentTexture(0, color);
+            if (depth != null) old.setDepthAttachmentTexture(depth);
+            var manager = VeilRenderSystem.renderer().getFramebufferManager();
+            if (manager.getFramebuffer(name) != old) manager.setFramebuffer(name, old);
+            return old;
         }
-
-        if (renderTarget == null) {
-            VeilRenderSystem.renderer().getFramebufferManager().removeFramebuffer(name);
-            AdvancedFbo fbo = this.framebuffers.remove(name);
-            if (fbo != null) {
-                fbo.free();
-            }
-            // If the buffer doesn't exist, then try to bind the main framebuffer
-            this.setupRenderState(MAIN_WRAPPER, Objects.requireNonNull(Minecraft.getInstance().getMainRenderTarget()), setViewport);
-            return;
-        }
-
-        AdvancedFbo fbo = this.framebuffers.get(name);
-        if (fbo == null) {
-            AdvancedFbo.Builder builder = AdvancedFbo.withSize(renderTarget.width, renderTarget.height);
-            builder.addColorTextureWrapper(renderTarget.getColorTextureId());
-            for (Map.Entry<DynamicBufferType, DynamicBuffer> entry : this.dynamicBuffers.entrySet()) {
-                DynamicBufferType type = entry.getKey();
-                if ((this.activeBuffers & type.getMask()) != 0) {
-                    builder.setName(type.getSourceName()).addColorTextureWrapper(entry.getValue().textureId);
-                }
-            }
-            int depthTexture = renderTarget.getDepthTextureId();
-            // Mods like TACZ enable stencil on the main target, so the wrapper has to keep the stencil attachment
-            if (renderTarget.useDepth && hasStencil(depthTexture)) {
-                builder.setDepthStencilTextureWrapper(depthTexture);
-            } else {
-                builder.setDepthTextureWrapper(depthTexture);
-            }
-            builder.setDebugLabel(name.toString());
-            fbo = builder.build(true);
-            this.framebuffers.put(name, fbo);
-        }
-
-        VeilRenderSystem.renderer().getFramebufferManager().setFramebuffer(name, fbo);
-        fbo.bind(setViewport);
-    }
-
-    /**
-     * Creates a dynamic fbo from the specified framebuffer. It will only write into the first color texture buffer and optionally the depth texture.
-     *
-     * @param framebuffer The framebuffer to add dynamic buffers to
-     * @return The created buffer or <code>null</code> to use the input value
-     */
-    public AdvancedFbo getDynamicFbo(AdvancedFbo framebuffer) {
-        if (!this.isEnabled()) {
-            return framebuffer;
-        }
-
-        if (!framebuffer.isColorTextureAttachment(0)) {
-            return framebuffer;
-        }
-
-        int colorTexture = framebuffer.getColorTextureAttachment(0).getId();
-
-        if (this.dynamicFboPointer < this.dynamicFramebuffers.size()) {
-            AdvancedFbo fbo = this.dynamicFramebuffers.get(this.dynamicFboPointer);
-            if (fbo.getWidth() == framebuffer.getWidth() && fbo.getHeight() == framebuffer.getHeight() && fbo.hasStencilAttachment() == framebuffer.hasStencilAttachment()) {
-                this.dynamicFboPointer++;
-                fbo.setColorAttachmentTexture(0, colorTexture);
-                if (framebuffer.isDepthTextureAttachment()) {
-                    fbo.setDepthAttachmentTexture(framebuffer.getDepthTextureAttachment().getId());
-                }
-                fbo.clear(GL_COLOR_BUFFER_BIT, this.clearBuffers);
-                return fbo;
-            }
-            this.dynamicFramebuffers.remove(this.dynamicFboPointer);
-            fbo.free();
-        }
-
-        AdvancedFbo.Builder builder = AdvancedFbo.withSize(framebuffer.getWidth(), framebuffer.getHeight());
-        builder.addColorTextureWrapper(colorTexture);
-        for (Map.Entry<DynamicBufferType, DynamicBuffer> entry : this.dynamicBuffers.entrySet()) {
-            DynamicBufferType type = entry.getKey();
-            if ((this.activeBuffers & type.getMask()) != 0) {
-//                if (createTextures) {
-                builder.setName(type.getSourceName())
-                        .setFormat(type.getTexelFormat(), type.getInternalFormat())
-                        .addColorTextureBuffer();
-//                } else {
-//                    builder.setName(type.getSourceName())
-//                            .addColorTextureWrapper(entry.getValue().textureId);
-//                }
-            }
-        }
-        if (framebuffer.isDepthTextureAttachment()) {
-            // Clearing a depth-stencil texture as depth-only fails, so the stencil attachment has to be kept
-            if (framebuffer.hasStencilAttachment()) {
-                builder.setDepthStencilTextureWrapper(framebuffer.getDepthTextureAttachment().getId());
-            } else {
-                builder.setDepthTextureWrapper(framebuffer.getDepthTextureAttachment().getId());
-            }
+        var builder = AdvancedFbo.withSize(target.width, target.height).setDebugLabel(name.toString()).addColorTextureWrapper(color);
+        boolean sharedSize = target.width == this.width && target.height == this.height;
+        if (sharedSize) {
+            AdvancedFbo textures = this.shared();
+            for (int i = 0; i < this.outputs.length; i++)
+                builder.setName(this.outputs[i].getSourceName()).addColorTextureWrapper(textures.getColorTextureView(i));
         } else {
-            builder.setDepthTextureBuffer();
+            this.addDynamicTextures(builder);
         }
-        builder.setDebugLabel(framebuffer.getDebugLabel());
+        if (depth != null) builder.setDepthTextureWrapper(depth);
         AdvancedFbo fbo = builder.build(true);
-
-        this.dynamicFramebuffers.add(this.dynamicFboPointer, fbo);
-        this.dynamicFboPointer++;
-
+        if (!sharedSize) fbo.clear(GL_COLOR_BUFFER_BIT, this.clearBuffers);
+        this.framebuffers.put(name, fbo);
+        VeilRenderSystem.renderer().getFramebufferManager().setFramebuffer(name, fbo);
+        if (old != null) old.free();
         return fbo;
     }
 
-    /**
-     * @return The color buffers used for dynamic buffers for clearing
-     */
-    public int[] getClearBuffers() {
-        return this.clearBuffers;
+    public void setupRenderState(Identifier name, @Nullable RenderTarget target, boolean setViewport) {
+        if (!this.isEnabled()) return;
+        if (target == null) {
+            AdvancedFbo old = this.framebuffers.remove(name);
+            if (old != null) {
+                VeilRenderSystem.renderer().getFramebufferManager().removeFramebuffer(name);
+                old.free();
+            }
+            target = Minecraft.getInstance().gameRenderer.mainRenderTarget();
+            name = MAIN_WRAPPER;
+        }
+        this.getRenderTargetFbo(name, target).bind(setViewport);
     }
 
-    private static boolean hasStencil(int depthTexture) {
-        int oldTexture = glGetInteger(GL_TEXTURE_BINDING_2D);
-        GlStateManager._bindTexture(depthTexture);
-        int format = glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT);
-        GlStateManager._bindTexture(oldTexture);
-        return format == GL_DEPTH_STENCIL || format == GL_DEPTH24_STENCIL8 || format == GL_DEPTH32F_STENCIL8;
+    /**
+     * Reuses per-draw outputs only after endFrame; dynamic attachments, not the borrowed main color/depth, are cleared.
+     */
+    public AdvancedFbo getDynamicFbo(AdvancedFbo framebuffer) {
+        if (!this.isEnabled() || !framebuffer.hasColorAttachment(0)) return framebuffer;
+        var color = framebuffer.getColorAttachment(0).getRenderView();
+        var depth = framebuffer.hasDepthAttachment() ? framebuffer.getDepthAttachment().getRenderView() : null;
+        if (color == null) throw new IllegalStateException("Missing primary framebuffer view");
+        AdvancedFbo fbo = this.dynamicFboPointer < this.dynamicFramebuffers.size() ? this.dynamicFramebuffers.get(this.dynamicFboPointer) : null;
+        if (fbo != null && fbo.getWidth() == framebuffer.getWidth() && fbo.getHeight() == framebuffer.getHeight() && fbo.hasDepthAttachment() == (depth != null)) {
+            fbo.setColorAttachmentTexture(0, color);
+            if (depth != null) fbo.setDepthAttachmentTexture(depth);
+        } else {
+            var builder = AdvancedFbo.withSize(framebuffer.getWidth(), framebuffer.getHeight()).setDebugLabel(framebuffer.getDebugLabel()).addColorTextureWrapper(color);
+            this.addDynamicTextures(builder);
+            if (depth != null) builder.setDepthTextureWrapper(depth);
+            AdvancedFbo next = builder.build(true);
+            if (fbo == null) this.dynamicFramebuffers.add(next);
+            else {
+                this.dynamicFramebuffers.set(this.dynamicFboPointer, next);
+                fbo.free();
+            }
+            fbo = next;
+        }
+        this.dynamicFboPointer++;
+        fbo.clear(GL_COLOR_BUFFER_BIT, this.clearBuffers);
+        return fbo;
+    }
+
+    public int[] getClearBuffers() {
+        return this.clearBuffers.clone();
     }
 
     public void endFrame() {
-        for (AdvancedFbo framebuffer : this.framebuffers.values()) {
-            framebuffer.clear(0.0F, 0.0F, 0.0F, 0.0F, GL_COLOR_BUFFER_BIT, this.clearBuffers);
+        if (this.shared != null) this.shared.clear();
+        for (AdvancedFbo fbo : this.framebuffers.values()) {
+            if (fbo.getWidth() != this.width || fbo.getHeight() != this.height)
+                fbo.clear(GL_COLOR_BUFFER_BIT, this.clearBuffers);
         }
-        ListIterator<AdvancedFbo> iterator = this.dynamicFramebuffers.listIterator(this.dynamicFboPointer);
-        while (iterator.hasNext()) {
-            iterator.next().free();
-            iterator.remove();
-        }
+        while (this.dynamicFramebuffers.size() > this.dynamicFboPointer) this.dynamicFramebuffers.removeLast().free();
         this.dynamicFboPointer = 0;
-
-        if (this.swapShaders.isEmpty()) {
-            return;
-        }
-
-        // When switching dynamic buffers all vanilla shader sources have to be uploaded before swapping, otherwise
-        // the shader source will be processed multiple times
-        // However, this causes a noticeable lag spike when switching dynamic buffers
-        // This allocates a couple milliseconds to shader compilation on other frames
-
-        long startTime = System.nanoTime();
-        Iterator<ShaderInstance> shaderIterator = this.swapShaders.iterator();
-        while (shaderIterator.hasNext() && System.nanoTime() - startTime < MAX_SHADER_COMPILE_TIME_NS) {
-            ShaderInstanceExtension shader = (ShaderInstanceExtension) shaderIterator.next();
-            if (!shader.veil$isRecompileReady(this.activeBuffers)) {
-                continue;
-            }
-
-            boolean success = shader.veil$applyCompile();
-            shaderIterator.remove();
-
-            // If no real work was done, then try the next shader
-            if (success) {
-                break;
-            }
-        }
-
-        if (!shaderIterator.hasNext()) {
-            Veil.LOGGER.info("Finished uploading vanilla shaders");
-        }
-    }
-
-    public void markRecompiled(ShaderInstance shaderInstance) {
-        this.swapShaders.add(shaderInstance);
     }
 
     public void resizeFramebuffers(int width, int height) {
         this.deleteFramebuffers();
-        for (DynamicBuffer buffer : this.dynamicBuffers.values()) {
-            buffer.resize(width, height);
-        }
-    }
-
-    private record DynamicBuffer(DynamicBufferType type, int textureId) {
-
-        public void init(int width, int height) {
-            GlStateManager._bindTexture(this.textureId);
-            GlStateManager._texParameter(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-            GlStateManager._texParameter(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-
-            GlStateManager._texParameter(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
-            GlStateManager._texParameter(GL_TEXTURE_2D, GL_TEXTURE_MIN_LOD, 0);
-            GlStateManager._texParameter(GL_TEXTURE_2D, GL_TEXTURE_MAX_LOD, 0);
-            GlStateManager._texParameter(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, 0.0F);
-            GlStateManager._texParameter(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            GlStateManager._texParameter(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-            GlStateManager._texImage2D(GL_TEXTURE_2D, 0, this.type.getInternalFormat(), width, height, 0, this.type.getTexelFormat(), GL_UNSIGNED_INT, null);
-        }
-
-        public void resize(int width, int height) {
-            GlStateManager._bindTexture(this.textureId);
-            GlStateManager._texImage2D(GL_TEXTURE_2D, 0, this.type.getInternalFormat(), width, height, 0, this.type.getTexelFormat(), GL_UNSIGNED_INT, null);
-        }
+        this.width = width;
+        this.height = height;
     }
 }

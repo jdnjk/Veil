@@ -2,6 +2,7 @@ package foundry.veil.api.client.render.shader;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonDeserializer;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonSyntaxException;
 import foundry.veil.Veil;
@@ -14,10 +15,8 @@ import foundry.veil.api.client.render.shader.compiler.VeilShaderSource;
 import foundry.veil.api.client.render.shader.processor.*;
 import foundry.veil.api.client.render.shader.program.ProgramDefinition;
 import foundry.veil.api.client.render.shader.program.ShaderProgram;
-import foundry.veil.impl.ThreadTaskScheduler;
 import foundry.veil.impl.client.render.dynamicbuffer.DynamicBufferManager;
 import foundry.veil.impl.client.render.dynamicbuffer.DynamicBufferProcessor;
-import foundry.veil.impl.client.render.shader.ShaderImporterImpl;
 import foundry.veil.impl.client.render.shader.processor.ShaderProcessorList;
 import foundry.veil.impl.client.render.shader.program.DynamicShaderProgramImpl;
 import foundry.veil.impl.client.render.shader.program.ShaderProgramImpl;
@@ -26,9 +25,8 @@ import io.github.ocelot.glslprocessor.api.GlslSyntaxException;
 import io.github.ocelot.glslprocessor.api.node.GlslTree;
 import io.github.ocelot.glslprocessor.lib.anarres.cpp.LexerException;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectArrayMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectMaps;
+import it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Object2IntArrayMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectArrayMap;
@@ -41,13 +39,10 @@ import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.ResourceProvider;
 import net.minecraft.util.GsonHelper;
-import net.minecraft.util.profiling.ProfilerFiller;
 import org.apache.commons.io.IOUtils;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Async;
 import org.jetbrains.annotations.Nullable;
-import org.lwjgl.opengl.GL;
-import org.lwjgl.opengl.GLCapabilities;
 
 import java.io.Closeable;
 import java.io.FileNotFoundException;
@@ -56,7 +51,8 @@ import java.io.Reader;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
@@ -77,7 +73,7 @@ import static org.lwjgl.opengl.GL43C.GL_COMPUTE_SHADER;
 public class ShaderManager implements PreparableReloadListener, Closeable {
 
     private static final Gson GSON = new GsonBuilder()
-            .registerTypeAdapter(Identifier.class, new Identifier.Serializer())
+            .registerTypeAdapter(Identifier.class, (JsonDeserializer<Identifier>) (json, type, ctx) -> Identifier.parse(json.getAsString()))
             .registerTypeAdapter(ProgramDefinition.class, new ProgramDefinition.Deserializer())
             .create();
 
@@ -101,6 +97,7 @@ public class ShaderManager implements PreparableReloadListener, Closeable {
     private final Set<Identifier> dirtyShaders;
     private final long supportedFeatures;
 
+    private CompletableFuture<Void> dynamicFuture = CompletableFuture.completedFuture(null);
     private CompletableFuture<Void> recompileFuture;
     private CompletableFuture<Void> updateBuffersFuture;
 
@@ -134,7 +131,8 @@ public class ShaderManager implements PreparableReloadListener, Closeable {
 
     private void onDefinitionChanged(String definition) {
         this.shaders.values().forEach(shader -> {
-            if (shader.getDefinitionDependencies().contains(definition)) {
+            if (shader.getDefinitionDependencies().contains(definition)
+                    || shader instanceof DynamicShaderProgramImpl dynamic && dynamic.getOldShader() != null && dynamic.getOldShader().getDefinitionDependencies().contains(definition)) {
                 Veil.LOGGER.debug("{} changed, recompiling {}", definition, shader.getName());
                 this.scheduleRecompile(shader.getName());
             }
@@ -170,7 +168,7 @@ public class ShaderManager implements PreparableReloadListener, Closeable {
         }
     }
 
-    private void readShader(ShaderProcessorList processorList, ResourceProvider resourceProvider, Map<Identifier, ProgramSource> definitions, Identifier definitionId, int activeBuffers, GLCapabilities caps) {
+    private void readShader(ShaderProcessorList processorList, ResourceProvider resourceProvider, Map<Identifier, ProgramSource> definitions, Identifier definitionId, int activeBuffers) {
         if (definitions.containsKey(definitionId)) {
             throw new IllegalStateException("Duplicate shader ignored with ID " + definitionId);
         }
@@ -200,6 +198,7 @@ public class ShaderManager implements PreparableReloadListener, Closeable {
                 try (Reader reader = resource.openAsReader()) {
                     String source = IOUtils.toString(reader);
 
+                    processorList.getShaderImporter().reset();
                     processor.prepare();
                     importProcessor.prepare();
 
@@ -218,7 +217,6 @@ public class ShaderManager implements PreparableReloadListener, Closeable {
                             processorList.getShaderImporter(),
                             activeBuffers,
                             type,
-                            caps,
                             uniformBindings,
                             dependencies,
                             macros,
@@ -263,63 +261,55 @@ public class ShaderManager implements PreparableReloadListener, Closeable {
         return false;
     }
 
-    private void compile(ShaderProgramImpl program, @Nullable ProgramDefinition definition, ShaderCompiler compiler) {
-        Identifier id = program.getName();
-        try {
-            program.compile(this.dynamicBufferManager.getActiveBuffers(), this.sourceSet, definition, compiler);
-        } catch (ShaderException e) {
-            Veil.LOGGER.error("Failed to create shader {}: {}", id, e.getMessage());
-            String error = e.getGlError();
-            if (error != null) {
-                Veil.LOGGER.warn(error);
-            }
-        } catch (Exception e) {
-            Veil.LOGGER.error("Failed to create shader: {}", id, e);
+    private void compile(ShaderProgramImpl program, ProgramSource source, int activeBuffers, boolean variant) throws IOException, ShaderException {
+        try (ShaderCompiler compiler = source.createCompiler()) {
+            if (variant) program.recompile(activeBuffers, this.sourceSet, compiler);
+            else program.compile(activeBuffers, this.sourceSet, source.definition(), compiler);
         }
     }
 
-    /**
-     * Creates a new dynamic shader with the specified shader sources.
-     *
-     * @param id            The internal ID of the shader
-     * @param shaderSources A map of all shader sources from GL shader enum values to GLSL source code
-     * @return A future for when the shader is done compiling
-     */
-    public CompletableFuture<ShaderProgram> createDynamicProgram(Identifier id, Int2ObjectMap<String> shaderSources) {
-        DynamicShaderProgramImpl compileProgram;
-        ShaderProgramImpl program = this.shaders.get(id);
-        if (!(program instanceof DynamicShaderProgramImpl dynamicShaderProgram)) {
-            if (program != null) {
-                Veil.LOGGER.warn("Dynamic shader {} will overwrite the shader file until it is deleted!", id);
-            }
-
-            compileProgram = new DynamicShaderProgramImpl(id, () -> {
-                if (program != null) {
-                    this.shaders.put(id, program);
-                } else {
-                    this.shaders.remove(id);
+    /** Prepares runtime GLSL off-thread and publishes the program only after a successful link. */
+    public synchronized CompletableFuture<ShaderProgram> createDynamicProgram(Identifier id, Int2ObjectMap<String> shaderSources) {
+        var snapshot = Int2ObjectMaps.unmodifiable(new Int2ObjectArrayMap<>(shaderSources));
+        Minecraft client = Minecraft.getInstance();
+        CompletableFuture<ShaderProgram> future = this.dynamicFuture.thenComposeAsync(unused -> {
+            var previous = this.shaders.get(id);
+            DynamicShaderProgramImpl dynamic = previous instanceof DynamicShaderProgramImpl d ? d : new DynamicShaderProgramImpl(id, freed -> {
+                if (this.shaders.get(id) == freed) {
+                    ShaderProgramImpl fallback = freed.getOldShader();
+                    if (fallback != null) {
+                        this.shaders.put(id, fallback);
+                        VeilClient.clientPlatform().onVeilCompileShaders(this, Map.of(id, fallback));
+                    } else this.shaders.remove(id);
+                    freed.setOldShader(null);
                 }
             });
-            compileProgram.setOldShader(program);
-            this.shaders.put(id, compileProgram);
-        } else {
-            compileProgram = dynamicShaderProgram;
-        }
-
-        compileProgram.setShaderSources(shaderSources);
-        int activeBuffers = VeilRenderSystem.renderer().getDynamicBufferManger().getActiveBuffers();
-        return CompletableFuture.supplyAsync(GL::getCapabilities, VeilRenderSystem.renderThreadExecutor())
-                .thenCompose(caps -> CompletableFuture.runAsync(() -> {
-                    ResourceManager resourceManager = Minecraft.getInstance().getResourceManager();
-                    ShaderProcessorList list = new ShaderProcessorList(resourceManager);
-                    this.addProcessors(list, resourceManager);
-                    compileProgram.processShaderSources(list, this.definitions, activeBuffers, caps);
-                }, Util.backgroundExecutor())).thenApplyAsync(unused -> {
-                    try (ShaderCompiler compiler = ShaderCompiler.direct(null)) {
-                        this.compile(compileProgram, null, compiler);
-                    }
-                    return compileProgram;
-                }, VeilRenderSystem.renderThreadExecutor());
+            int mask = this.dynamicBufferManager.getActiveBuffers();
+            ResourceManager resources = client.getResourceManager();
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    return dynamic.processShaderSources(snapshot, this.sourceSet, this.processors(resources), this.definitions, mask);
+                } catch (IOException e) {
+                    throw new CompletionException(e);
+                }
+            }, Util.backgroundExecutor()).thenApplyAsync(source -> {
+                if (this.shaders.get(id) != previous) throw new CancellationException("Shader changed while compiling " + id);
+                try {
+                    this.compile(dynamic, source, mask, false);
+                } catch (IOException | ShaderException e) {
+                    throw new CompletionException(e);
+                }
+                dynamic.setShaderSources(snapshot);
+                if (previous != dynamic) {
+                    dynamic.setOldShader(previous);
+                    this.shaders.put(id, dynamic);
+                }
+                VeilClient.clientPlatform().onVeilCompileShaders(this, Map.of(id, dynamic));
+                return dynamic;
+            }, client);
+        }, client);
+        this.dynamicFuture = future.handle((result, error) -> null);
+        return future;
     }
 
     /**
@@ -370,163 +360,108 @@ public class ShaderManager implements PreparableReloadListener, Closeable {
         return this.sourceSet;
     }
 
-    private CompletableFuture<Map<Identifier, ProgramSource>> prepare(ResourceManager resourceManager, Collection<DynamicShaderProgramImpl> dynamicShaders, Collection<Identifier> shaders, int activeBuffers, Executor executor) {
-        Map<Identifier, ProgramSource> definitions = new ConcurrentHashMap<>();
-
-        Long2ObjectMap<ShaderProcessorList> processorList = Long2ObjectMaps.synchronize(new Long2ObjectArrayMap<>());
-        Deque<Identifier> shaderQueue = new ConcurrentLinkedDeque<>(shaders);
-
-        return CompletableFuture.supplyAsync(GL::getCapabilities, VeilRenderSystem.renderThreadExecutor())
-                .thenCompose(caps -> {
-                            ThreadTaskScheduler scheduler = new ThreadTaskScheduler("VeilShaderCompiler", Math.max(1, Runtime.getRuntime().availableProcessors() / 4), () -> {
-                                Identifier key = shaderQueue.poll();
-                                if (key == null) {
-                                    return null;
-                                }
-
-                                return () -> {
-                                    ShaderProcessorList shaderProcessor = processorList.computeIfAbsent(Thread.currentThread().threadId(), id -> {
-                                        ShaderProcessorList list = new ShaderProcessorList(resourceManager);
-                                        this.addProcessors(list, resourceManager);
-                                        return list;
-                                    });
-                                    shaderProcessor.getShaderImporter().reset();
-                                    this.readShader(shaderProcessor, resourceManager, definitions, key, activeBuffers, caps);
-                                };
-                            });
-
-                            return CompletableFuture.allOf(scheduler.getCompletedFuture(), CompletableFuture.runAsync(() -> {
-                                ShaderProcessorList list = new ShaderProcessorList(resourceManager);
-                                this.addProcessors(list, resourceManager);
-                                ShaderImporterImpl shaderImporter = list.getShaderImporter();
-                                for (DynamicShaderProgramImpl shader : dynamicShaders) {
-                                    shaderImporter.reset();
-                                    shader.processShaderSources(list, this.definitions, activeBuffers, caps);
-                                }
-                            }, executor));
-                        }
-                ).thenApply(unused -> definitions);
+    private ShaderProcessorList processors(ResourceManager resources) {
+        ShaderProcessorList list = new ShaderProcessorList(resources);
+        this.addProcessors(list, resources);
+        return list;
     }
 
-    private void apply(Map<Identifier, ProgramSource> sources) {
-        Iterator<ShaderProgramImpl> iterator = this.shaders.values().iterator();
-        while (iterator.hasNext()) {
-            ShaderProgramImpl program = iterator.next();
-            if (program instanceof DynamicShaderProgramImpl dynamicShaderProgram) {
-                ShaderProgramImpl old = dynamicShaderProgram.getOldShader();
-                if (old != null) {
-                    old.free();
-                }
-            } else {
-                program.free();
-                iterator.remove();
-            }
+    private record Prepared(Set<Identifier> resourceIds, Map<Identifier, ProgramSource> resources,
+                            Map<DynamicShaderProgramImpl, ProgramSource> dynamic, int mask) {}
+
+    private CompletableFuture<Prepared> prepare(ResourceManager resources, Collection<DynamicShaderProgramImpl> dynamics,
+                                                Collection<Identifier> ids, int mask, Executor executor) {
+        Map<Identifier, ProgramSource> sources = new ConcurrentHashMap<>();
+        Map<DynamicShaderProgramImpl, ProgramSource> runtime = new ConcurrentHashMap<>();
+        List<CompletableFuture<?>> tasks = new ArrayList<>(ids.size() + dynamics.size());
+        for (Identifier id : ids) {
+            tasks.add(CompletableFuture.runAsync(() -> this.readShader(this.processors(resources), resources, sources, id, mask), executor));
         }
+        for (DynamicShaderProgramImpl shader : dynamics) {
+            var snapshot = shader.sources();
+            tasks.add(CompletableFuture.runAsync(() -> {
+                try {
+                    runtime.put(shader, shader.processShaderSources(snapshot, this.sourceSet, this.processors(resources), this.definitions, mask));
+                } catch (IOException e) {
+                    Veil.LOGGER.error("Failed to prepare dynamic shader {}", shader.getName(), e);
+                }
+            }, executor));
+        }
+        return CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new))
+                .thenApply(unused -> new Prepared(Set.copyOf(ids), sources, runtime, mask));
+    }
 
-        for (Map.Entry<Identifier, ProgramSource> entry : sources.entrySet()) {
-            ProgramSource source = entry.getValue();
-            ProgramDefinition definition = source.definition;
-            if (this.isInvalid(entry.getKey(), definition)) {
-                continue;
-            }
-
-            try (ShaderCompiler compiler = source.createCompiler()) {
-                Identifier id = entry.getKey();
-                ShaderProgramImpl program = new ShaderProgramImpl(id);
-                this.compile(program, definition, compiler);
-                DynamicShaderProgramImpl old = (DynamicShaderProgramImpl) this.shaders.put(id, program);
-                if (old != null) {
-                    old.setOldShader(program);
+    /** Reload shadowed resources too: freeing an override restores the latest resource. */
+    private void apply(Prepared prepared, boolean fullReload, boolean variant) {
+        if (fullReload) {
+            var iter = this.shaders.entrySet().iterator();
+            while (iter.hasNext()) {
+                var entry = iter.next();
+                if (prepared.resourceIds.contains(entry.getKey())) continue;
+                if (entry.getValue() instanceof DynamicShaderProgramImpl dynamic) {
+                    if (dynamic.getOldShader() != null) dynamic.getOldShader().freeInternal();
+                    dynamic.setOldShader(null);
+                } else {
+                    entry.getValue().freeInternal();
+                    iter.remove();
                 }
             }
         }
-
-        VeilClient.clientPlatform().onVeilCompileShaders(this, Collections.unmodifiableMap(this.shaders));
-
-        Veil.LOGGER.info("Loaded {} shaders from: {}", this.shaders.size(), this.sourceSet.getFolder());
-    }
-
-    private void applyRecompile(Map<Identifier, ProgramSource> sources, Map<Identifier, ShaderProgram> updatedShaders) {
-        for (Map.Entry<Identifier, ProgramSource> entry : sources.entrySet()) {
-            Identifier id = entry.getKey();
-            ShaderProgramImpl program = this.shaders.get(id);
-            if (program == null) {
-                Veil.LOGGER.warn("Failed to recompile unknown shader: {}", id);
-                continue;
-            }
-
-            ProgramSource source = entry.getValue();
-            ProgramDefinition definition = source.definition;
-            if (this.isInvalid(id, definition)) {
-                continue;
-            }
-
-            try (ShaderCompiler compiler = source.createCompiler()) {
-                this.compile(program, definition, compiler);
-            }
-        }
-
-        VeilClient.clientPlatform().onVeilCompileShaders(this, updatedShaders);
-
-        Veil.LOGGER.info("Recompiled {} shaders from: {}", updatedShaders.size(), this.sourceSet.getFolder());
-    }
-
-    private void scheduleRecompile(int attempt) {
-        Minecraft client = Minecraft.getInstance();
-        client.tell(() -> {
-            if (!this.recompileFuture.isDone()) {
-                return;
-            }
-
-            Set<Identifier> shaders;
-            synchronized (this.dirtyShaders) {
-                shaders = new HashSet<>(this.dirtyShaders);
-                this.dirtyShaders.clear();
-            }
-
-            Map<Identifier, ShaderProgram> updatedShaders = new HashMap<>(shaders.size());
-            for (Identifier id : shaders) {
-                ShaderProgram shader = this.getShader(id);
-                if (shader != null) {
-                    updatedShaders.put(id, shader);
+        Map<Identifier, ShaderProgram> updated = new HashMap<>();
+        prepared.resources.forEach((id, source) -> {
+            if (this.isInvalid(id, source.definition)) return;
+            ShaderProgramImpl previous = this.shaders.get(id);
+            var override = previous instanceof DynamicShaderProgramImpl d ? d : null;
+            ShaderProgramImpl program = override != null ? override.getOldShader() : previous;
+            if (program == null) program = new ShaderProgramImpl(id);
+            if (this.tryCompile(program, source, prepared.mask, variant && program.isValid())) {
+                if (override != null) override.setOldShader(program);
+                else {
+                    this.shaders.put(id, program);
+                    updated.put(id, program);
                 }
             }
-
-            Set<DynamicShaderProgramImpl> dynamicShaderPrograms = new HashSet<>();
-            Iterator<Identifier> iterator = shaders.iterator();
-            while (iterator.hasNext()) {
-                Identifier shader = iterator.next();
-                ShaderProgramImpl program = this.shaders.get(shader);
-
-                if (program instanceof DynamicShaderProgramImpl dynamicShaderProgram) {
-                    iterator.remove();
-                    dynamicShaderPrograms.add(dynamicShaderProgram);
-                }
-            }
-
-            int activeBuffers = this.dynamicBufferManager.getActiveBuffers();
-            this.recompileFuture = this.prepare(client.getResourceManager(), dynamicShaderPrograms, shaders, activeBuffers, Util.backgroundExecutor())
-                    .thenAcceptAsync(state -> this.applyRecompile(state, Collections.unmodifiableMap(updatedShaders)), client)
-                    .handle((value, e) -> {
-                        if (e != null) {
-                            Veil.LOGGER.error("Error recompiling shaders", e);
-                        }
-
-                        synchronized (this.dirtyShaders) {
-                            if (this.dirtyShaders.isEmpty()) {
-                                return value;
-                            }
-                        }
-
-                        if (attempt >= 3) {
-                            Veil.LOGGER.error("Failed to recompile shaders after {} attempts", attempt);
-                            return value;
-                        }
-
-                        this.scheduleRecompile(attempt + 1);
-                        return value;
-                    });
         });
+        prepared.dynamic.forEach((program, source) -> {
+            if (this.shaders.get(program.getName()) == program && this.tryCompile(program, source, prepared.mask, variant)) {
+                updated.put(program.getName(), program);
+            }
+        });
+        VeilClient.clientPlatform().onVeilCompileShaders(this, fullReload ? this.shadersView : Collections.unmodifiableMap(updated));
+    }
+
+    private boolean tryCompile(ShaderProgramImpl program, ProgramSource source, int mask, boolean variant) {
+        try {
+            this.compile(program, source, mask, variant);
+            return true;
+        } catch (Exception e) {
+            Veil.LOGGER.error("Could not compile {} (active buffers {}); keeping the previous pipeline", program.getName(), mask, e);
+            return false;
+        }
+    }
+
+    private void scheduleRecompile() {
+        Minecraft client = Minecraft.getInstance();
+        synchronized (this.dirtyShaders) {
+            if (!this.recompileFuture.isDone() || this.dirtyShaders.isEmpty()) return;
+            Set<Identifier> resources = new HashSet<>(this.dirtyShaders);
+            this.dirtyShaders.clear();
+            Set<DynamicShaderProgramImpl> dynamic = new HashSet<>();
+            resources.removeIf(id -> {
+                if (this.shaders.get(id) instanceof DynamicShaderProgramImpl program) {
+                    dynamic.add(program);
+                    return program.getOldShader() == null;
+                }
+                return false;
+            });
+            this.recompileFuture = this.prepare(client.getResourceManager(), dynamic, resources,
+                            this.dynamicBufferManager.getActiveBuffers(), Util.backgroundExecutor())
+                    .thenAcceptAsync(prepared -> this.apply(prepared, false, false), client);
+            this.recompileFuture.whenCompleteAsync((unused, error) -> {
+                if (error != null) Veil.LOGGER.error("Error recompiling shaders", error);
+                this.scheduleRecompile();
+            }, client);
+        }
     }
 
     /**
@@ -544,87 +479,45 @@ public class ShaderManager implements PreparableReloadListener, Closeable {
             return;
         }
 
-        this.scheduleRecompile(0);
+        Minecraft.getInstance().execute(this::scheduleRecompile);
     }
 
     @ApiStatus.Internal
     public void setActiveBuffers(int activeBuffers) {
-        ShaderProgram active = null;
-
-        try {
-            Set<DynamicShaderProgramImpl> dynamicShaders = new HashSet<>();
-            Set<Identifier> shaders = new HashSet<>(this.shaders.size());
-            Map<Identifier, ShaderProgram> updatedShaders = new HashMap<>();
-            for (ShaderProgram program : this.shaders.values()) {
-                active = program;
-                if (program instanceof ShaderProgramImpl impl) {
-                    if (impl.setActiveBuffers(activeBuffers)) {
-                        if (program instanceof DynamicShaderProgramImpl dynamicShaderProgram) {
-                            dynamicShaders.add(dynamicShaderProgram);
-                        } else {
-                            shaders.add(program.getName());
-                        }
-                        updatedShaders.put(program.getName(), program);
-                    }
-                }
+        Set<DynamicShaderProgramImpl> dynamic = new HashSet<>();
+        Set<Identifier> resources = new HashSet<>();
+        for (var entry : this.shaders.entrySet()) {
+            var program = entry.getValue();
+            if (program instanceof DynamicShaderProgramImpl d) {
+                if (d.setActiveBuffers(activeBuffers)) dynamic.add(d);
+                program = d.getOldShader();
             }
-
-            if (!shaders.isEmpty()) {
-                this.updateBuffersFuture = this.updateBuffersFuture
-                        .thenCompose(unused -> this.prepare(Minecraft.getInstance().getResourceManager(), dynamicShaders, shaders, activeBuffers, Util.backgroundExecutor()))
-                        .thenAcceptAsync(sources -> {
-                            for (Map.Entry<Identifier, ProgramSource> entry : sources.entrySet()) {
-                                Identifier id = entry.getKey();
-                                ShaderProgram program = this.getShader(id);
-                                if (!(program instanceof ShaderProgramImpl impl)) {
-                                    Veil.LOGGER.warn("Failed to set shader active buffers: {}", id);
-                                    continue;
-                                }
-
-                                try (ShaderCompiler compiler = entry.getValue().createCompiler()) {
-                                    impl.recompile(activeBuffers, this.sourceSet, compiler);
-                                } catch (ShaderException e) {
-                                    Veil.LOGGER.error("Failed to update shader active buffers: {}. {}", id, e.getMessage());
-                                    String error = e.getGlError();
-                                    if (error != null) {
-                                        Veil.LOGGER.warn(error);
-                                    }
-                                } catch (Exception e) {
-                                    Veil.LOGGER.error("Failed to update shader active buffers: {}", id, e);
-                                }
-                            }
-
-                            VeilClient.clientPlatform().onVeilCompileShaders(this, Collections.unmodifiableMap(updatedShaders));
-
-                            Veil.LOGGER.info("Compiled {} shaders from: {}", updatedShaders.size(), this.sourceSet.getFolder());
-                        }, Minecraft.getInstance());
-            }
-        } catch (Exception e) {
-            Veil.LOGGER.error("Failed to set shader active buffers {}: {}", Objects.requireNonNull(active).getName(), e.getMessage());
+            if (program != null && program.setActiveBuffers(activeBuffers)) resources.add(entry.getKey());
         }
+        if (dynamic.isEmpty() && resources.isEmpty()) return;
+        Minecraft client = Minecraft.getInstance();
+        this.updateBuffersFuture = this.updateBuffersFuture.thenCompose(unused ->
+                        this.prepare(client.getResourceManager(), dynamic, resources, activeBuffers, Util.backgroundExecutor()))
+                .thenAcceptAsync(prepared -> {
+                    if (activeBuffers == this.dynamicBufferManager.getActiveBuffers()) this.apply(prepared, false, true);
+                }, client).exceptionally(error -> {
+                    Veil.LOGGER.error("Error updating shader variants", error);
+                    return null;
+                });
     }
 
     @Override
-    public CompletableFuture<Void> reload(PreparationBarrier preparationBarrier, ResourceManager resourceManager, ProfilerFiller preparationsProfiler, ProfilerFiller reloadProfiler, Executor backgroundExecutor, Executor gameExecutor) {
-        Set<Identifier> dynamicShaders = new HashSet<>();
-        for (ShaderProgramImpl program : this.shaders.values()) {
-            if (program instanceof DynamicShaderProgramImpl) {
-                dynamicShaders.add(program.getName());
-            }
-        }
-        int activeBuffers = this.dynamicBufferManager.getActiveBuffers();
-        return CompletableFuture.allOf(this.recompileFuture, this.updateBuffersFuture).thenComposeAsync(
-                unused -> {
-                    FileToIdConverter lister = this.sourceSet.getShaderDefinitionLister();
-                    Set<Identifier> shaderIds = lister.listMatchingResources(resourceManager).keySet()
-                            .stream()
-                            .map(lister::fileToId)
-                            .filter(id -> !dynamicShaders.contains(id))
-                            .collect(Collectors.toSet());
-                    return this.prepare(resourceManager, Collections.emptySet(), shaderIds, activeBuffers, backgroundExecutor)
-                            .thenCompose(preparationBarrier::wait)
-                            .thenAcceptAsync(this::apply, gameExecutor);
-                }, backgroundExecutor);
+    public CompletableFuture<Void> reload(SharedState state, Executor backgroundExecutor, PreparationBarrier preparationBarrier, Executor gameExecutor) {
+        ResourceManager resourceManager = state.resourceManager();
+        return CompletableFuture.allOf(this.dynamicFuture, this.recompileFuture, this.updateBuffersFuture).thenComposeAsync(unused -> {
+            Set<DynamicShaderProgramImpl> dynamic = this.shaders.values().stream().filter(DynamicShaderProgramImpl.class::isInstance)
+                    .map(DynamicShaderProgramImpl.class::cast).collect(Collectors.toSet());
+            int mask = this.dynamicBufferManager.getActiveBuffers();
+            FileToIdConverter lister = this.sourceSet.getShaderDefinitionLister();
+            return CompletableFuture.supplyAsync(() -> lister.listMatchingResources(resourceManager).keySet().stream()
+                            .map(lister::fileToId).collect(Collectors.toSet()), backgroundExecutor)
+                    .thenCompose(ids -> this.prepare(resourceManager, dynamic, ids, mask, backgroundExecutor));
+        }, gameExecutor).thenCompose(preparationBarrier::wait).thenAcceptAsync(prepared -> this.apply(prepared, true, false), gameExecutor);
     }
 
     @Override
@@ -659,7 +552,13 @@ public class ShaderManager implements PreparableReloadListener, Closeable {
 
     @Override
     public void close() {
-        this.shaders.values().forEach(ShaderProgramImpl::freeInternal);
+        this.shaders.values().forEach(program -> {
+            if (program instanceof DynamicShaderProgramImpl dynamic && dynamic.getOldShader() != null) {
+                dynamic.getOldShader().freeInternal();
+                dynamic.setOldShader(null);
+            }
+            program.freeInternal();
+        });
         this.shaders.clear();
     }
 
@@ -680,7 +579,6 @@ public class ShaderManager implements PreparableReloadListener, Closeable {
                                        ShaderImporter shaderImporter,
                                        int activeBuffers,
                                        int type,
-                                       GLCapabilities glCapabilities,
                                        Object2IntMap<String> uniformBindings,
                                        Set<String> definitionDependencies,
                                        Map<String, String> macros,
@@ -690,7 +588,7 @@ public class ShaderManager implements PreparableReloadListener, Closeable {
         @Override
         public GlslTree modifyInclude(@Nullable Identifier name, String source) throws IOException, GlslSyntaxException, LexerException {
             GlslTree tree = GlslParser.preprocessParse(source, this.macros);
-            PreProcessorContext context = new PreProcessorContext(this.customProgramData, this.preProcessor, this.definition, this.preDefinitions, this.shaderImporter, this.activeBuffers, this.type, this.glCapabilities, this.uniformBindings, this.definitionDependencies, this.macros, name, false);
+            PreProcessorContext context = new PreProcessorContext(this.customProgramData, this.preProcessor, this.definition, this.preDefinitions, this.shaderImporter, this.activeBuffers, this.type, this.uniformBindings, this.definitionDependencies, this.macros, name, false);
             this.preProcessor.modify(context, tree);
             return tree;
         }
@@ -716,7 +614,8 @@ public class ShaderManager implements PreparableReloadListener, Closeable {
         }
     }
 
-    private record ProgramSource(ProgramDefinition definition, Map<Identifier, VeilShaderSource> sources) {
+    @ApiStatus.Internal
+    public record ProgramSource(ProgramDefinition definition, Map<Identifier, VeilShaderSource> sources) {
 
         public ShaderCompiler createCompiler() {
             return ShaderCompiler.direct(name -> {

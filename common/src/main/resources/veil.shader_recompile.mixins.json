@@ -5,9 +5,6 @@
   "compatibilityLevel": "JAVA_21",
   "plugin": "foundry.veil.VeilMixinPluginImpl",
   "client": [
-    "accessor.ShaderRecompileProgramAccessor",
-    "client.ShaderRecompileGameRendererMixin",
-    "client.ShaderRecompileShaderInstanceMixin"
   ],
   "injectors": {
     "defaultRequire": 1

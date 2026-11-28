@@ -36,7 +36,7 @@ public class VeilSectionOcclusionGraph {
         GraphStorage graphState = new GraphStorage(viewArea.sections.length);
         this.initializeQueueForFullUpdate(camera, viewArea);
         this.nodeQueue.forEach(node -> graphState.sectionToNodeMap.put(node.section, node));
-        this.runUpdates(graphState, viewArea, camera.getPosition(), frustum, this.nodeQueue, smartCull, sections);
+        this.runUpdates(graphState, viewArea, camera.position(), frustum, this.nodeQueue, smartCull, sections);
     }
 
     public void reset() {
@@ -53,10 +53,10 @@ public class VeilSectionOcclusionGraph {
             return;
         }
 
-        Vec3 cameraPos = camera.getPosition();
+        Vec3 cameraPos = camera.position();
         LevelHeightAccessor level = viewArea.getLevelHeightAccessor();
-        boolean aboveVoid = pos.getY() > level.getMinBuildHeight();
-        int startY = aboveVoid ? level.getMaxBuildHeight() - 8 : level.getMinBuildHeight() + 8;
+        boolean aboveVoid = pos.getY() > level.getMinY();
+        int startY = aboveVoid ? (level.getMaxY() + 1) - 8 : level.getMinY() + 8;
         int startX = Mth.floor(cameraPos.x / 16.0) << SectionPos.SECTION_BITS;
         int startZ = Mth.floor(cameraPos.z / 16.0) << SectionPos.SECTION_BITS;
         int radius = this.viewDistance;
@@ -66,7 +66,7 @@ public class VeilSectionOcclusionGraph {
         for (int x = -radius; x <= radius; x++) {
             for (int z = -radius; z <= radius; z++) {
                 SectionRenderDispatcher.RenderSection section = viewArea.getRenderSectionAt(renderSectionPos.set(startX + x << SectionPos.SECTION_BITS + 8, startY, startZ + z << SectionPos.SECTION_BITS + 8));
-                if (section != null && this.isInViewDistance(pos, section.getOrigin())) {
+                if (section != null && this.isInViewDistance(pos, section.getRenderOrigin())) {
                     Direction direction = aboveVoid ? Direction.DOWN : Direction.UP;
                     Node node = new Node(section, 0);
                     node.addSourceDirection(direction);
@@ -89,7 +89,7 @@ public class VeilSectionOcclusionGraph {
         }
 
         list.sort(Comparator.comparingDouble(node -> {
-            BlockPos origin = node.section.getOrigin();
+            BlockPos origin = node.section.getRenderOrigin();
             return pos.distToCenterSqr(origin.getX() + 8.5, origin.getY() + 8.5, origin.getZ() + 8.5);
         }));
 
@@ -113,8 +113,8 @@ public class VeilSectionOcclusionGraph {
         BlockPos.MutableBlockPos temp = new BlockPos.MutableBlockPos();
 
         LevelHeightAccessor level = viewArea.getLevelHeightAccessor();
-        int maxBuildHeight = level.getMaxBuildHeight();
-        int minBuildHeight = level.getMinBuildHeight();
+        int maxBuildHeight = (level.getMaxY() + 1);
+        int minBuildHeight = level.getMinY();
 
         while (!nodeQueue.isEmpty()) {
             Node node = nodeQueue.poll();
@@ -123,7 +123,7 @@ public class VeilSectionOcclusionGraph {
                 sections.add(node.section);
             }
 
-            BlockPos origin = renderSection.getOrigin();
+            BlockPos origin = renderSection.getRenderOrigin();
             boolean far = Math.abs(origin.getX() - cameraSectionPos.getX()) > MINIMUM_ADVANCED_CULLING_DISTANCE
                     || Math.abs(origin.getY() - cameraSectionPos.getY()) > MINIMUM_ADVANCED_CULLING_DISTANCE
                     || Math.abs(origin.getZ() - cameraSectionPos.getZ()) > MINIMUM_ADVANCED_CULLING_DISTANCE;
@@ -152,7 +152,7 @@ public class VeilSectionOcclusionGraph {
                         }
                     }
 
-                    BlockPos neighborOrigin = section.getOrigin();
+                    BlockPos neighborOrigin = section.getRenderOrigin();
                     if (smartCull && far) {
                         // TODO this looks like voxel ray marching
                         int offsetX = (direction.getAxis() == Direction.Axis.X ? cameraCenter.getX() <= neighborOrigin.getX() : cameraCenter.getX() >= neighborOrigin.getX()) ? 0 : 16;
@@ -250,12 +250,12 @@ public class VeilSectionOcclusionGraph {
 
         @Override
         public int hashCode() {
-            return this.section.getOrigin().hashCode();
+            return this.section.getRenderOrigin().hashCode();
         }
 
         @Override
         public boolean equals(Object object) {
-            return this.section.getOrigin().equals(((Node) object).section.getOrigin());
+            return this.section.getRenderOrigin().equals(((Node) object).section.getRenderOrigin());
         }
     }
 

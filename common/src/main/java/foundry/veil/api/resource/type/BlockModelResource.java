@@ -1,24 +1,18 @@
 package foundry.veil.api.resource.type;
 
 import foundry.veil.Veil;
-import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.api.resource.VeilResourceAction;
 import foundry.veil.api.resource.VeilResourceInfo;
 import foundry.veil.api.resource.VeilResourceManager;
 import foundry.veil.impl.resource.action.ModelInspectAction;
 import foundry.veil.impl.resource.action.TextEditAction;
 import imgui.extension.texteditor.TextEditorLanguage;
-import net.minecraft.util.Util;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.resources.model.ModelManager;
 import net.minecraft.resources.Identifier;
-import net.minecraft.server.packs.resources.ResourceManager;
-import net.minecraft.util.profiling.ProfilerFiller;
 import org.jetbrains.annotations.ApiStatus;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 
 @ApiStatus.Internal
@@ -37,13 +31,9 @@ public record BlockModelResource(VeilResourceInfo resourceInfo) implements VeilT
     @Override
     public void hotReload(VeilResourceManager resourceManager) throws IOException {
         Identifier location = this.resourceInfo.location();
-        ResourceManager resources = resourceManager.resources(this.resourceInfo);
-        Minecraft client = Minecraft.getInstance();
-        ModelManager modelManager = client.getModelManager();
-        ProfilerFiller profiler = client.getProfiler();
-
-        modelManager.reload(CompletableFuture::completedFuture, resources, profiler, profiler, Util.backgroundExecutor(), client)
-                .thenAcceptAsync(unused -> VeilRenderSystem.rebuildChunks(), client)
+        // Model baking now consumes the atlas manager's pending stitches. Reload the pack
+        // graph so all consumers of the new baked models and sprites are refreshed in order.
+        Minecraft.getInstance().reloadResourcePacks()
                 .exceptionally(e -> {
                     while (e instanceof CompletionException) {
                         e = e.getCause();

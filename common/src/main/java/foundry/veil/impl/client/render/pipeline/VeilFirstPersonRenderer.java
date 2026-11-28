@@ -13,6 +13,7 @@ import foundry.veil.ext.RenderTargetExtension;
 import foundry.veil.impl.client.render.dynamicbuffer.DynamicBufferManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.profiling.Profiler;
 import net.minecraft.util.profiling.ProfilerFiller;
 import org.jetbrains.annotations.ApiStatus;
 
@@ -58,14 +59,14 @@ public final class VeilFirstPersonRenderer {
         fbo.clear(mask);
         fbo.bind(false);
         // This redirects calls to the vanilla framebuffer to the first person buffer instead
-        ((RenderTargetExtension) Minecraft.getInstance().getMainRenderTarget()).veil$setWrapper(fbo);
+        ((RenderTargetExtension) Minecraft.getInstance().gameRenderer.mainRenderTarget()).veil$setWrapper(fbo);
     }
 
     public static void unbind() {
         // TODO update projection/modelview matrix
-        ProfilerFiller profiler = Minecraft.getInstance().getProfiler();
+        ProfilerFiller profiler = Profiler.get();
         boolean rendered = VeilRenderSystem.drawLights(profiler, VeilRenderSystem.getCullingFrustum(), false);
-        ((RenderTargetExtension) Minecraft.getInstance().getMainRenderTarget()).veil$setWrapper(null);
+        ((RenderTargetExtension) Minecraft.getInstance().gameRenderer.mainRenderTarget()).veil$setWrapper(null);
 
         if (rendered) {
             VeilRenderSystem.compositeLights(profiler);

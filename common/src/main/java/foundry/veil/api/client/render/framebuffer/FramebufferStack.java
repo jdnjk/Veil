@@ -1,112 +1,68 @@
 package foundry.veil.api.client.render.framebuffer;
 
-import com.mojang.renderpearl.backend.opengl.GlStateManager;
-import com.mojang.blaze3d.systems.RenderSystem;
 import foundry.veil.Veil;
 import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.Nullable;
-import org.joml.Vector4i;
-import org.lwjgl.system.MemoryStack;
 
-import java.nio.IntBuffer;
-import java.util.ArrayList;
-import java.util.List;
-
-import static org.lwjgl.opengl.GL11C.*;
-import static org.lwjgl.opengl.GL30C.*;
+import java.util.ArrayDeque;
+import java.util.Deque;
 
 /**
- * Pushes/pops the current state of the bound framebuffer.
- * This enables restoring an older render state without having to assume the main framebuffer should be bound.
- *
- * @author Ocelot
+ * Tracks Veil's logical targets; viewport and attachments are established by each render pass.
  */
-public class FramebufferStack {
+public final class FramebufferStack {
 
-    private static final List<State> STATE_STACK = new ArrayList<>(1);
-    private static Identifier lastPop;
+    private static final Deque<State> STACK = new ArrayDeque<>();
+    private static @Nullable AdvancedFbo read;
+    private static @Nullable AdvancedFbo draw;
 
-    /**
-     * Pushes the current framebuffer to the stack.
-     *
-     * @param name The name of the buffer to pop
-     */
+    private FramebufferStack() {
+    }
+
+    static void setRead(@Nullable AdvancedFbo framebuffer) {
+        read = framebuffer;
+    }
+
+    static void setDraw(@Nullable AdvancedFbo framebuffer) {
+        draw = framebuffer;
+    }
+
+    public static AdvancedFbo getReadFramebuffer() {
+        return read != null ? read : AdvancedFbo.getMainFramebuffer();
+    }
+
+    public static AdvancedFbo getDrawFramebuffer() {
+        return draw != null ? draw : AdvancedFbo.getMainFramebuffer();
+    }
+
     public static void push(@Nullable Identifier name) {
-        // Make sure this isn't called multiple times
-        if (name != null && !STATE_STACK.isEmpty() && name.equals(STATE_STACK.getLast().name)) {
-            return;
-        }
-
-        Vector4i viewport = new Vector4i();
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            IntBuffer bufer = stack.mallocInt(4);
-            glGetIntegerv(GL_VIEWPORT, bufer);
-            viewport.set(bufer);
-        }
-
-        STATE_STACK.add(new State(
-                viewport,
-                glGetInteger(GL_FRAMEBUFFER_BINDING),
-                glGetInteger(GL_READ_FRAMEBUFFER_BINDING),
-                glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING),
-                name));
-        lastPop = null;
+        STACK.push(new State(read, draw, name));
     }
 
-    /**
-     * Pops the current framebuffer and restores the previous state. If the stack is empty, the main framebuffer is bound.
-     *
-     * @param name The name of the buffer to pop
-     */
     public static void pop(@Nullable Identifier name) {
-        // Make sure this isn't called multiple times in a row
-        if (lastPop != null && lastPop.equals(name)) {
-            return;
-        }
-
-        if (STATE_STACK.isEmpty()) {
-            Veil.LOGGER.error("Popped empty Framebuffer stack");
-            lastPop = null;
-            return;
-        }
-
-        lastPop = name;
-        State state = STATE_STACK.removeLast();
-        if (state.framebuffer == AdvancedFbo.getMainFramebuffer().getId()) {
+        State previous = STACK.peek();
+        if (previous == null) {
+            Veil.LOGGER.error("Popped empty framebuffer stack ({})", name);
             AdvancedFbo.unbind();
             return;
         }
-
-        Vector4i viewport = state.viewport;
-        GlStateManager._glBindFramebuffer(GL_FRAMEBUFFER, state.framebuffer);
-        GlStateManager._glBindFramebuffer(GL_READ_FRAMEBUFFER, state.readFramebuffer);
-        GlStateManager._glBindFramebuffer(GL_DRAW_FRAMEBUFFER, state.drawFramebuffer);
-        RenderSystem.viewport(viewport.x, viewport.y, viewport.z, viewport.w);
+        if (!java.util.Objects.equals(previous.name, name)) {
+            throw new IllegalStateException("Expected to pop " + previous.name + ", got " + name);
+        }
+        STACK.pop();
+        read = previous.read;
+        draw = previous.draw;
     }
 
-    /**
-     * Clears the entire framebuffer stack.
-     */
     public static void clear() {
-        if (!STATE_STACK.isEmpty()) {
-            STATE_STACK.clear();
-            AdvancedFbo.unbind();
-            lastPop = null;
-        }
+        STACK.clear();
+        AdvancedFbo.unbind();
     }
 
-    /**
-     * @return Whether there are any framebuffers on the stack
-     */
     public static boolean isEmpty() {
-        return STATE_STACK.isEmpty();
+        return STACK.isEmpty();
     }
 
-    private record State(
-            Vector4i viewport,
-            int framebuffer,
-            int readFramebuffer,
-            int drawFramebuffer,
-            @Nullable Identifier name) {
+    private record State(@Nullable AdvancedFbo read, @Nullable AdvancedFbo draw, @Nullable Identifier name) {
     }
 }

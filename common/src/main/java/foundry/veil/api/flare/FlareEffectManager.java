@@ -29,11 +29,11 @@ public final class FlareEffectManager {
     }
 
     public static FlareEffectTemplate getTemplate(Identifier resourceLocation) {
-        return FlareManager.registryAccess().registry(FlareManager.EFFECT_TEMPLATES).orElseThrow().get(resourceLocation);
+        return FlareManager.registryAccess().lookup(FlareManager.EFFECT_TEMPLATES).orElseThrow().getValue(resourceLocation);
     }
 
     public static FlareModule getModule(Identifier resourceLocation) {
-        return FlareManager.registryAccess().registry(FlareManager.EFFECT_MODULES).orElseThrow().get(resourceLocation);
+        return FlareManager.registryAccess().lookup(FlareManager.EFFECT_MODULES).orElseThrow().getValue(resourceLocation);
     }
 
     @ApiStatus.Internal

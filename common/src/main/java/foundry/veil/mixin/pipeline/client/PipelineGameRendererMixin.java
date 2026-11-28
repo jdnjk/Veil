@@ -60,7 +60,7 @@ public class PipelineGameRendererMixin {
     @Inject(method = "resize", at = @At(value = "TAIL"))
     public void resizeListener(CallbackInfo ci) {
         // Use the main render target instead of the actual screen size, so any mod that changes resolutions doesn't break
-        RenderTarget renderTarget = Minecraft.getInstance().getMainRenderTarget();
+        RenderTarget renderTarget = Minecraft.getInstance().gameRenderer.mainRenderTarget();
         VeilRenderSystem.resize(renderTarget.width, renderTarget.height);
     }
 

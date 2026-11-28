@@ -52,7 +52,7 @@ public class ShaderImporterImpl implements ShaderImporter {
             throw new IOException("Import previously failed to load");
         }
 
-        if (this.addedImports.contains(name) && !force) {
+        if (!this.addedImports.add(name) && !force) {
             return new GlslTree();
         }
 

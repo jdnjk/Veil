@@ -1,15 +1,14 @@
 package foundry.veil.api.client.property;
 
 import com.google.common.base.Suppliers;
-import com.mojang.renderpearl.backend.opengl.Uniform;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import foundry.veil.api.client.registry.PropertyRegistry;
+import foundry.veil.api.client.render.shader.program.ShaderProgram;
 import foundry.veil.api.flare.modifier.PropertyModifier;
 import gg.moonflower.molangcompiler.api.MolangEnvironment;
 import gg.moonflower.molangcompiler.api.MolangExpression;
 import gg.moonflower.molangcompiler.api.MolangRuntime;
-import net.minecraft.client.renderer.ShaderInstance;
 
 import java.util.List;
 import java.util.Optional;
@@ -43,7 +42,7 @@ public abstract class Property<T> {
     protected void setQueries(MolangRuntime.Builder builder) {
     }
 
-    public abstract void applyValue(String name, ShaderInstance shader);
+    public abstract void applyValue(String name, ShaderProgram shader);
 
     public abstract void modify(T value, PropertyModifier.PropertyModifierMode mode, Optional<List<MolangExpression>> optionalMolang);
 

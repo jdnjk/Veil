@@ -4,16 +4,15 @@ import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.api.resource.VeilResourceAction;
 import foundry.veil.api.resource.VeilResourceInfo;
 import foundry.veil.api.resource.VeilResourceManager;
+import foundry.veil.api.util.CompositeReloadListener;
 import foundry.veil.impl.resource.action.TextEditAction;
 import imgui.extension.texteditor.TextEditorLanguage;
 import net.minecraft.util.Util;
 import net.minecraft.client.Minecraft;
-import net.minecraft.util.profiling.InactiveProfiler;
 import org.jetbrains.annotations.ApiStatus;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 
 @ApiStatus.Internal
 public record PostPipelineResource(VeilResourceInfo resourceInfo) implements VeilTextResource<PostPipelineResource> {
@@ -30,7 +29,7 @@ public record PostPipelineResource(VeilResourceInfo resourceInfo) implements Vei
 
     @Override
     public void hotReload(VeilResourceManager resourceManager) throws IOException {
-        VeilRenderSystem.renderer().getPostProcessingManager().reload(CompletableFuture::completedFuture, resourceManager.resources(this.resourceInfo), InactiveProfiler.INSTANCE, InactiveProfiler.INSTANCE, Util.backgroundExecutor(), Minecraft.getInstance());
+        CompositeReloadListener.reloadStandalone(VeilRenderSystem.renderer().getPostProcessingManager(), resourceManager.resources(this.resourceInfo), Util.backgroundExecutor(), Minecraft.getInstance());
     }
 
     @Override

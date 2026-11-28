@@ -1,146 +1,108 @@
 package foundry.veil.api.client.render.shader.texture;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.datafixers.util.Either;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
-import foundry.veil.Veil;
 import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.api.client.render.VeilRenderer;
 import foundry.veil.api.client.render.dynamicbuffer.DynamicBufferType;
 import foundry.veil.api.client.render.framebuffer.AdvancedFbo;
 import foundry.veil.api.client.render.texture.TextureFilter;
 import foundry.veil.api.util.EnumCodec;
-import foundry.veil.ext.AbstractTextureExtension;
-import foundry.veil.impl.client.render.dynamicbuffer.DynamicBufferManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.Nullable;
 
-import static org.lwjgl.opengl.GL11C.GL_TEXTURE_2D;
+import java.util.Map;
 
-/**
- * Source for shader textures. This allows resource location textures as well as other special types.
- *
- * @author Ocelot
- */
+/** A texture resource or framebuffer attachment to sample on a render pass. */
 public sealed interface ShaderTextureSource permits LocationSource, FramebufferSource {
 
     Codec<ShaderTextureSource> CODEC = Codec.either(Identifier.CODEC,
                     Type.CODEC.<ShaderTextureSource>dispatch(ShaderTextureSource::type, Type::codec))
             .xmap(either -> either.map(name -> new LocationSource(name, null), right -> right),
-                    source -> source instanceof LocationSource loc ? Either.left(loc.location()) : Either.right(source));
+                    source -> source instanceof LocationSource loc && loc.filter() == null ? Either.left(loc.location()) : Either.right(source));
 
     Context GLOBAL_CONTEXT = name -> VeilRenderSystem.renderer().getFramebufferManager().getFramebuffer(name);
 
-    /**
-     * Retrieves the id of this texture based on context.
-     *
-     * @param context The context to use
-     * @return The id of the texture to bind
-     */
-    int getId(Context context);
+    @Nullable GpuTextureView getTextureView(Context context);
 
-    /**
-     * Retrieves the target of this texture based on context.
-     *
-     * @param context The context to use
-     * @return The target of the bound texture
-     * @since 3.6.0
-     */
-    int getTarget(Context context);
+    /** The source's borrowed sampler, without a filter override. */
+    @Nullable GpuSampler getSampler(Context context);
 
-    /**
-     * @return The filtering this texture should use or <code>null</code> for the texture default
-     */
-    @Nullable
-    TextureFilter filter();
+    @Nullable TextureFilter filter();
 
-    /**
-     * @return The type of shader texture this is
-     */
     Type type();
 
-    /**
-     * Types of post textures that can be used.
-     *
-     * @author Ocelot
-     */
+    /** Resolves live views after texture reloads and FBO resizes. Only the filter override is owned. */
+    final class Binding implements AutoCloseable {
+        private final ShaderTextureSource source;
+        private @Nullable GpuSampler override;
+
+        public Binding(ShaderTextureSource source) {
+            this.source = source;
+        }
+
+        public @Nullable GpuTextureView getTextureView(Context context) {
+            return this.source.getTextureView(context);
+        }
+
+        public @Nullable GpuSampler getSampler(Context context) {
+            TextureFilter filter = this.source.filter();
+            if (filter == null) return this.source.getSampler(context);
+            if (this.override == null) this.override = filter.createSampler();
+            return this.override;
+        }
+
+        @Override
+        public void close() {
+            if (this.override != null) {
+                this.override.close();
+                this.override = null;
+            }
+        }
+    }
+
     enum Type {
         LOCATION(LocationSource.CODEC),
         FRAMEBUFFER(FramebufferSource.CODEC);
 
         private final MapCodec<? extends ShaderTextureSource> codec;
-
         public static final Codec<Type> CODEC = EnumCodec.<Type>builder("texture type").values(Type.class).build();
 
         Type(MapCodec<? extends ShaderTextureSource> codec) {
             this.codec = codec;
         }
 
-        /**
-         * @return The codec for this specific type
-         */
         public MapCodec<? extends ShaderTextureSource> codec() {
             return this.codec;
         }
     }
 
-    /**
-     * Context for applying shader textures.
-     *
-     * @author Ocelot
-     */
     @FunctionalInterface
     interface Context {
+        Map<Identifier, DynamicBufferType> DYNAMIC_TEXTURES = Map.of(
+                VeilRenderer.ALBEDO_BUFFER_TEXTURE, DynamicBufferType.ALBEDO,
+                VeilRenderer.NORMAL_BUFFER_TEXTURE, DynamicBufferType.NORMAL,
+                VeilRenderer.LIGHT_UV_BUFFER_TEXTURE, DynamicBufferType.LIGHT_UV,
+                VeilRenderer.LIGHT_COLOR_BUFFER_TEXTURE, DynamicBufferType.LIGHT_COLOR,
+                VeilRenderer.DEBUG_BUFFER_TEXTURE, DynamicBufferType.DEBUG);
 
-        /**
-         * Retrieves a framebuffer by id.
-         *
-         * @param name The name of the framebuffer to retrieve
-         * @return The framebuffer with that id or <code>null</code> if it was not found
-         */
         @Nullable AdvancedFbo getFramebuffer(Identifier name);
 
-        /**
-         * Retrieves a texture by id.
-         *
-         * @param name The name of the texture to retrieve
-         * @return The texture with that id or the missing texture if it was not found
-         */
-        default int getTexture(Identifier name) {
-            if (Veil.MODID.equals(name.getNamespace()) && name.getPath().startsWith("dynamic_buffer")) {
-                DynamicBufferManager bufferManger = VeilRenderSystem.renderer().getDynamicBufferManger();
-                if (name.equals(VeilRenderer.ALBEDO_BUFFER_TEXTURE)) {
-                    return bufferManger.getBufferTexture(DynamicBufferType.ALBEDO);
-                }
-                if (name.equals(VeilRenderer.NORMAL_BUFFER_TEXTURE)) {
-                    return bufferManger.getBufferTexture(DynamicBufferType.NORMAL);
-                }
-                if (name.equals(VeilRenderer.LIGHT_UV_BUFFER_TEXTURE)) {
-                    return bufferManger.getBufferTexture(DynamicBufferType.LIGHT_UV);
-                }
-                if (name.equals(VeilRenderer.LIGHT_COLOR_BUFFER_TEXTURE)) {
-                    return bufferManger.getBufferTexture(DynamicBufferType.LIGHT_COLOR);
-                }
-                if (name.equals(VeilRenderer.DEBUG_BUFFER_TEXTURE)) {
-                    return bufferManger.getBufferTexture(DynamicBufferType.DEBUG);
-                }
-            }
-            return Minecraft.getInstance().getTextureManager().getTexture(name).getId();
+        default @Nullable GpuTextureView getTexture(Identifier name) {
+            DynamicBufferType dynamic = DYNAMIC_TEXTURES.get(name);
+            return dynamic == null ? Minecraft.getInstance().getTextureManager().getTexture(name).getTextureView()
+                    : VeilRenderSystem.renderer().getDynamicBufferManger().getBufferTexture(dynamic);
         }
 
-        /**
-         * Retrieves a texture target by id.
-         *
-         * @param name The name of the texture to retrieve
-         * @return The target for that texture
-         * @since 3.6.0
-         */
-        default int getTextureTarget(Identifier name) {
-            if (Veil.MODID.equals(name.getNamespace()) && name.getPath().startsWith("dynamic_buffer")) {
-                return GL_TEXTURE_2D;
-            }
-            return ((AbstractTextureExtension) Minecraft.getInstance().getTextureManager().getTexture(name)).getTextureTarget();
+        default GpuSampler getSampler(Identifier name) {
+            return DYNAMIC_TEXTURES.containsKey(name) ? RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST)
+                    : Minecraft.getInstance().getTextureManager().getTexture(name).getSampler();
         }
     }
 }

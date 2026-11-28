@@ -39,12 +39,8 @@ public record VeilShaderBufferLayout<T>(String name,
      * @return A node for declaring a shader buffer struct
      */
     public GlslNode createNode(boolean shaderStorageSupported, @Nullable String interfaceName) {
-        GlslTypeQualifier.StorageType storageType = switch (this.requestedBinding) {
-            case UNIFORM -> GlslTypeQualifier.StorageType.UNIFORM;
-            case SHADER_STORAGE -> shaderStorageSupported ? GlslTypeQualifier.StorageType.BUFFER : GlslTypeQualifier.StorageType.UNIFORM;
-        };
-
-        GlslSpecifiedType structSpecifier = new GlslSpecifiedType(this.structSpecifier, GlslTypeQualifier.layout(this.memoryLayout.getLayoutId()), storageType);
+        GlslSpecifiedType structSpecifier = new GlslSpecifiedType(this.structSpecifier,
+                GlslTypeQualifier.layout(ShaderBlock.MemoryLayout.STD140.getLayoutId()), GlslTypeQualifier.StorageType.UNIFORM);
         GlslNode node;
         if (interfaceName != null) {
             node = new GlslNewFieldNode(structSpecifier, interfaceName, null);

@@ -2,6 +2,8 @@ package foundry.veil.api.client.render.light.renderer;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.vertex.VertexFormat;
 import foundry.veil.Veil;
 import foundry.veil.api.client.render.CullFrustum;
 import foundry.veil.api.client.render.MatrixStack;
@@ -11,21 +13,19 @@ import foundry.veil.api.client.render.light.InstancedLightData;
 import foundry.veil.api.client.render.light.LightGuideProvider;
 import foundry.veil.api.client.render.light.data.LightData;
 import foundry.veil.api.client.render.vertex.VertexArray;
-import foundry.veil.api.client.render.vertex.VertexArrayBuilder;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
 import foundry.veil.impl.client.editor.LightInspector;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4fStack;
-import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
-import static org.lwjgl.opengl.GL15C.*;
-import static org.lwjgl.system.MemoryUtil.memAddress;
 
 /**
  * Draws lights as instanced quads in the scene.
@@ -35,8 +35,6 @@ import static org.lwjgl.system.MemoryUtil.memAddress;
  */
 public abstract class InstancedLightRenderer<T extends LightData & InstancedLightData> implements InscatteringLightRenderer<T> {
 
-    private static final int MAX_UPLOADS = 400;
-
     protected final int lightSize;
     protected int maxLights;
 
@@ -44,41 +42,32 @@ public abstract class InstancedLightRenderer<T extends LightData & InstancedLigh
     private final List<LightHandle> visibleLights;
     private final List<LightHandle> lastVisibleLights;
     private final VertexArray vertexArray;
-    private final int instancedVbo;
+    private final VertexFormat instanceFormat;
+    private ByteBuffer instances;
 
     private boolean freed;
 
     /**
      * Creates a new instanced light renderer with a resizeable light buffer.
      *
-     * @param lightSize The size of each light in bytes
+     * @param instanceFormat The packed per-light vertex stream
      */
-    public InstancedLightRenderer(int lightSize) {
-        this.lightSize = lightSize;
-        this.maxLights = 0;
+    public InstancedLightRenderer(VertexFormat instanceFormat) {
+        if (instanceFormat.getStepRate() != 1) throw new IllegalArgumentException("Expected a per-instance vertex format");
+        this.instanceFormat = instanceFormat;
+        this.lightSize = instanceFormat.getVertexSize();
         this.lights = new ArrayList<>();
         this.visibleLights = new ArrayList<>();
         this.lastVisibleLights = new ArrayList<>();
         this.vertexArray = VertexArray.create();
-
-        MeshData mesh = this.createMesh();
-        this.vertexArray.upload(mesh, VertexArray.DrawUsage.STATIC);
-        this.instancedVbo = this.vertexArray.getOrCreateBuffer(2);
-
-        VertexArrayBuilder builder = this.vertexArray.editFormat();
-        builder.defineVertexBuffer(2, this.instancedVbo, 0, this.lightSize, 1);
-        this.setupBufferState(builder);
+        try (var storage = new ByteBufferBuilder(256)) {
+            var builder = new BufferBuilder(storage, PrimitiveTopology.TRIANGLE_STRIP, DefaultVertexFormat.POSITION);
+            this.createMesh(builder);
+            this.vertexArray.upload(builder.buildOrThrow(), VertexArray.DrawUsage.STATIC);
+        }
     }
 
-    /**
-     * @return The mesh data each instanced light will be rendered with use
-     */
-    protected abstract MeshData createMesh();
-
-    /**
-     * Sets up the instanced buffer state.
-     */
-    protected abstract void setupBufferState(VertexArrayBuilder builder);
+    protected void createMesh(VertexConsumer builder) { LightTypeRenderer.createInvertedCube(builder); }
 
     /**
      * Calculates the render type to use for the specified lights.
@@ -95,63 +84,6 @@ public abstract class InstancedLightRenderer<T extends LightData & InstancedLigh
      * @return The render type to use for in-scattering
      */
     protected abstract @Nullable RenderType getInscatteringRenderType(List<? extends LightRenderHandle<T>> lights);
-
-    private void updateAllLights() {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            int pointer = 0;
-            long offset = 0;
-            ByteBuffer dataBuffer = stack.malloc(Math.min(MAX_UPLOADS, this.visibleLights.size()) * this.lightSize);
-            for (LightHandle handle : this.visibleLights) {
-                dataBuffer.position((pointer++) * this.lightSize);
-                handle.data.store(dataBuffer);
-                handle.uploadedRevision = handle.data.getRevision();
-                if (pointer >= MAX_UPLOADS) {
-                    dataBuffer.rewind();
-                    glBufferSubData(GL_ARRAY_BUFFER, offset, dataBuffer);
-                    offset += dataBuffer.capacity();
-                    pointer = 0;
-                }
-            }
-
-            if (pointer > 0) {
-                dataBuffer.rewind();
-                nglBufferSubData(GL_ARRAY_BUFFER, offset, (long) pointer * this.lightSize, memAddress(dataBuffer));
-            }
-        }
-    }
-
-    private void updateDirtyLights() {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            ByteBuffer dataBuffer = stack.malloc(this.lightSize);
-            for (int i = 0; i < this.visibleLights.size(); i++) {
-                LightHandle handle = this.visibleLights.get(i);
-                long revision = handle.data.getRevision();
-                if (handle.uploadedRevision == revision) {
-                    continue;
-                }
-
-                dataBuffer.clear();
-                handle.data.store(dataBuffer);
-                dataBuffer.rewind();
-                nglBufferSubData(GL_ARRAY_BUFFER, (long) i * this.lightSize, this.lightSize, memAddress(dataBuffer));
-                handle.uploadedRevision = revision;
-            }
-        }
-    }
-
-    private boolean visibleLightsChanged() {
-        if (this.visibleLights.size() != this.lastVisibleLights.size()) {
-            return true;
-        }
-
-        for (int i = 0; i < this.visibleLights.size(); i++) {
-            if (this.visibleLights.get(i) != this.lastVisibleLights.get(i)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
 
     @Override
     public LightRenderHandle<T> addLight(T light) {
@@ -180,97 +112,69 @@ public abstract class InstancedLightRenderer<T extends LightData & InstancedLigh
     }
 
     private void updateInstancedData() {
-        RenderSystem.glBindBuffer(GL_ARRAY_BUFFER, this.instancedVbo);
-
-        boolean resized = false;
-
-        // If there is no space, then resize
-        if (this.visibleLights.size() > this.maxLights) {
-            if (this.maxLights < 100) {
-                this.maxLights = 100;
-            } else {
-                this.maxLights = (int) Math.max(Math.ceil(this.maxLights / 2.0), this.visibleLights.size() * 1.5);
-            }
-            glBufferData(GL_ARRAY_BUFFER, (long) this.maxLights * this.lightSize, GL_STREAM_DRAW);
-            resized = true;
+        int count = this.visibleLights.size();
+        boolean reordered = !this.lastVisibleLights.equals(this.visibleLights);
+        if (count > this.maxLights) {
+            this.maxLights = Math.max(count, Math.max(32, this.maxLights + this.maxLights / 2));
+            this.instances = MemoryUtil.memRealloc(this.instances, Math.multiplyExact(this.maxLights, this.lightSize));
+            reordered = true;
         }
-
-        if (resized || this.visibleLightsChanged()) {
-            this.updateAllLights();
+        boolean dirty = reordered;
+        for (int i = 0; i < count; i++) {
+            LightHandle light = this.visibleLights.get(i);
+            long revision = light.data.getRevision();
+            if (reordered || revision != light.uploadedRevision) {
+                this.instances.position(i * this.lightSize);
+                light.data.store(this.instances);
+                light.uploadedRevision = revision;
+                dirty = true;
+            }
+        }
+        if (dirty) {
+            this.vertexArray.uploadVertexBuffer(VertexArray.INSTANCE_BUFFER, this.instanceFormat,
+                    this.instances.slice(0, count * this.lightSize), VertexArray.DrawUsage.STREAM);
             this.lastVisibleLights.clear();
             this.lastVisibleLights.addAll(this.visibleLights);
-        } else {
-            this.updateDirtyLights();
         }
-
-        this.vertexArray.bind();
     }
 
     @Override
     public void renderLights(LightRenderer lightRenderer) {
-        if (this.visibleLights.isEmpty()) {
-            return;
-        }
-
-        RenderType renderType = this.getRenderType(this.visibleLights);
-        if (renderType == null) {
-            return;
-        }
-
-        RenderSystem.glBindBuffer(GL_ARRAY_BUFFER, this.instancedVbo);
+        if (this.visibleLights.isEmpty()) return;
+        RenderType type = this.getRenderType(this.visibleLights);
+        if (type == null) return;
         this.updateInstancedData();
-        this.vertexArray.bind();
-        this.vertexArray.drawInstancedWithRenderType(renderType, this.visibleLights.size());
+        this.vertexArray.drawInstancedWithRenderType(type, this.visibleLights.size());
+        if (Veil.IMGUIMC && VeilRenderSystem.renderer().getEditorManager().isVisible(i -> i instanceof LightInspector)) this.renderGuides();
+    }
 
-        // Render light guides
-        if (Veil.IMGUIMC) {
-            RenderSystem.setProjectionMatrix(VeilRenderSystem.renderer().getCameraMatrices().getProjectionMatrix(), VertexSorting.DISTANCE_TO_ORIGIN);
-            Matrix4fStack stack = RenderSystem.getModelViewStack();
-            stack.pushMatrix();
-            stack.set(VeilRenderSystem.renderer().getCameraMatrices().getViewMatrix());
-            RenderSystem.applyModelViewMatrix();
-            Camera camera = Minecraft.getInstance().gameRenderer.getMainCamera();
-            MatrixStack matrixStack = VeilRenderBridge.create(new PoseStack());
-            matrixStack.matrixPush();
-            matrixStack.translate(-camera.getPosition().x, -camera.getPosition().y, -camera.getPosition().z);
-
-            for (LightHandle handle : this.lights) {
-                if (VeilRenderSystem.renderer().getEditorManager().isVisible(i -> i instanceof LightInspector) && handle.getLightData() instanceof LightGuideProvider) {
-                    RenderType debugRenderType = RenderType.debugLineStrip(1);
-                    ByteBufferBuilder bytebufferbuilder = new ByteBufferBuilder(debugRenderType.bufferSize());
-                    BufferBuilder builder = new BufferBuilder(bytebufferbuilder, debugRenderType.mode(), debugRenderType.format());
-                    ((LightGuideProvider) handle.getLightData()).renderLightGuide(matrixStack, builder);
-                    MeshData meshData = builder.build();
-                    if (meshData != null) {
-                        if (renderType.sortOnUpload()) {
-                            ByteBufferBuilder sortBufferBuilder = new ByteBufferBuilder(renderType.bufferSize());
-                            meshData.sortQuads(sortBufferBuilder, RenderSystem.getVertexSorting());
-                        }
-
-                        debugRenderType.draw(meshData);
-                    }
+    private void renderGuides() {
+        Camera camera = Minecraft.getInstance().gameRenderer.mainCamera();
+        MatrixStack pose = VeilRenderBridge.create(new PoseStack());
+        pose.translate(-camera.position().x, -camera.position().y, -camera.position().z);
+        Matrix4fStack modelView = RenderSystem.getModelViewStack();
+        modelView.pushMatrix().set(VeilRenderSystem.renderer().getCameraMatrices().getViewMatrix());
+        try (var storage = new ByteBufferBuilder(2048); var mesh = VertexArray.create()) {
+            for (LightHandle handle : this.visibleLights) {
+                if (!(handle.data instanceof LightGuideProvider guide)) continue;
+                var builder = new BufferBuilder(storage, PrimitiveTopology.DEBUG_LINE_STRIP, DefaultVertexFormat.POSITION_COLOR);
+                guide.renderLightGuide(pose, builder);
+                MeshData data = builder.build();
+                if (data != null) {
+                    mesh.upload(data, VertexArray.DrawUsage.STREAM);
+                    mesh.drawWithRenderType(RenderTypes.debugFilledBox());
                 }
             }
-            matrixStack.matrixPop();
-            stack.popMatrix();
-            RenderSystem.applyModelViewMatrix();
-        }
+        } finally { modelView.popMatrix(); }
     }
 
     @Override
     public void renderLightInscattering(LightRenderer lightRenderer) {
-        if (this.visibleLights.isEmpty()) {
-            return;
-        }
-
-        RenderType renderType = this.getInscatteringRenderType(this.visibleLights);
-        if (renderType == null) {
-            return;
-        }
-
-        RenderSystem.glBindBuffer(GL_ARRAY_BUFFER, this.instancedVbo);
-        this.vertexArray.bind();
-        this.vertexArray.drawInstancedWithRenderType(renderType, this.visibleLights.size());
+        if (this.visibleLights.isEmpty()) return;
+        RenderType type = this.getInscatteringRenderType(this.visibleLights);
+        if (type == null) return;
+        this.updateInstancedData();
+        this.vertexArray.drawInstancedWithRenderType(type, this.visibleLights.size());
     }
 
     @Override
@@ -285,7 +189,9 @@ public abstract class InstancedLightRenderer<T extends LightData & InstancedLigh
 
     @Override
     public void free() {
+        if (this.freed) return;
         this.vertexArray.free();
+        MemoryUtil.memFree(this.instances);
         this.freed = true;
     }
 
@@ -317,7 +223,7 @@ public abstract class InstancedLightRenderer<T extends LightData & InstancedLigh
         @Override
         public void free() {
             InstancedLightRenderer.this.lights.remove(this);
-            InstancedLightRenderer.this.lastVisibleLights.remove(this);
+            // Keep the previous upload order until updateInstancedData has compared it.
         }
     }
 }

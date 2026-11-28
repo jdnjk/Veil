@@ -8,6 +8,7 @@ import foundry.veil.api.client.property.model.RotationModelProperty;
 import foundry.veil.api.client.property.model.Vec3ModelProperty;
 import foundry.veil.api.client.render.MatrixStack;
 import foundry.veil.api.client.render.rendertype.VeilRenderType;
+import foundry.veil.api.client.render.shader.program.ShaderProgram;
 import foundry.veil.api.client.render.vertex.VertexArray;
 import foundry.veil.api.flare.EffectHost;
 import foundry.veil.api.flare.FlareEffectManager;
@@ -16,7 +17,6 @@ import foundry.veil.api.flare.modifier.PropertyModifier;
 import foundry.veil.api.util.CodecUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.rendertype.RenderType;
-import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -77,7 +77,7 @@ public final class FlareModel {
                 shellOverrides.get(this.shell) :
                 FlareEffectManager.getInstance().getBakedShell(this.shell);
 
-        Vec3 cameraPos = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+        Vec3 cameraPos = Minecraft.getInstance().gameRenderer.mainCamera().position();
 
         this.modelToWorld.modify(
                 MODEL_TO_LOCAL_MATRIX.translate((float) cameraPos.x, (float) cameraPos.y, (float) cameraPos.z, MATRIX4F),
@@ -85,53 +85,26 @@ public final class FlareModel {
                 Optional.empty()
         );
 
+        VertexArray mesh = bakedShell.getVertexArray();
+        if (mesh.getIndexCount() == 0) return;
         Matrix4fStack modelViewStack = RenderSystem.getModelViewStack();
-        MATRIX4F.set(modelViewStack);
-        modelViewStack.mul(MODEL_TO_LOCAL_MATRIX);
-        RenderSystem.applyModelViewMatrix();
-
-        VertexArray vertexArray = bakedShell.getVertexArray();
-        vertexArray.bind();
-
-        for (FlareMaterial material : this.materials) {
-            RenderType renderType = VeilRenderType.get(material.renderTypeLocation());
-            if (renderType == null) {
-                continue;
+        modelViewStack.pushMatrix();
+        try {
+            modelViewStack.mul(MODEL_TO_LOCAL_MATRIX);
+            for (FlareMaterial material : this.materials) {
+                RenderType renderType = VeilRenderType.get(material.renderTypeLocation());
+                if (renderType == null) continue;
+                for (RenderType layer : VeilRenderType.getLayers(renderType)) {
+                    ShaderProgram shader = VeilRenderType.getShader(layer);
+                    try {
+                        mesh.drawLayer(layer, 1, program -> material.applyProperties(host, program, modifiers));
+                    } finally {
+                        material.resetProperties(host, shader);
+                    }
+                }
             }
-
-            this.draw(renderType, vertexArray, host, material, modifiers);
-        }
-        VertexArray.unbind();
-
-        modelViewStack.set(MATRIX4F);
-        RenderSystem.applyModelViewMatrix();
-    }
-
-    private void draw(RenderType renderType, VertexArray vertexArray, EffectHost host, FlareMaterial material, Map<String, List<PropertyModifier<?>>> modifiers) {
-        while (renderType instanceof VeilRenderType.RenderTypeWrapper wrapper) {
-            renderType = wrapper.get();
-        }
-
-        if (renderType == null) {
-            return;
-        }
-
-        vertexArray.setup(renderType);
-        ShaderInstance currentShader = RenderSystem.getShader();
-        material.applyProperties(host, currentShader, modifiers);
-        vertexArray.draw();
-        material.resetProperties(host, currentShader);
-        vertexArray.clear(renderType);
-
-        if (renderType instanceof VeilRenderType.LayeredRenderType layeredRenderType) {
-            for (RenderType layer : layeredRenderType.getLayers()) {
-                vertexArray.setup(layer);
-                currentShader = RenderSystem.getShader();
-                material.applyProperties(host, currentShader, modifiers);
-                vertexArray.draw();
-                material.resetProperties(host, currentShader);
-                vertexArray.clear(layer);
-            }
+        } finally {
+            modelViewStack.popMatrix();
         }
     }
 

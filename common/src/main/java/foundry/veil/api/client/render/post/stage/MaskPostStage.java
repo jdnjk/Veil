@@ -1,6 +1,6 @@
 package foundry.veil.api.client.render.post.stage;
 
-import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
@@ -33,8 +33,11 @@ public record MaskPostStage(boolean red,
 
     @Override
     public void apply(PostPipeline.Context context) {
-        RenderSystem.colorMask(this.red, this.green, this.blue, this.alpha);
-        RenderSystem.depthMask(this.depth);
+        int mask = (this.red ? ColorTargetState.WRITE_RED : 0)
+                | (this.green ? ColorTargetState.WRITE_GREEN : 0)
+                | (this.blue ? ColorTargetState.WRITE_BLUE : 0)
+                | (this.alpha ? ColorTargetState.WRITE_ALPHA : 0);
+        context.setWriteMask(mask, this.depth);
     }
 
     @Override

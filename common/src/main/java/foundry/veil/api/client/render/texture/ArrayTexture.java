@@ -20,7 +20,7 @@ public abstract class ArrayTexture extends AbstractTexture implements AbstractTe
     private int height;
 
     protected void init(int format, int mipmapLevel, int width, int height, int depth) {
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         this.bind();
         if (mipmapLevel >= 0) {
             GlStateManager._texParameter(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_LEVEL, mipmapLevel);
@@ -49,7 +49,7 @@ public abstract class ArrayTexture extends AbstractTexture implements AbstractTe
 
     @Override
     public void setFilter(boolean blur, boolean mipmap) {
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         this.blur = blur;
         this.mipmap = mipmap;
         int minFilter;
@@ -75,7 +75,7 @@ public abstract class ArrayTexture extends AbstractTexture implements AbstractTe
 
     @Override
     public int getId() {
-        RenderSystem.assertOnRenderThreadOrInit();
+        RenderSystem.assertOnRenderThread();
         if (this.id == -1) {
             this.id = VeilRenderSystem.createTextures(GL_TEXTURE_2D_ARRAY);
         }

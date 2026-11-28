@@ -1,4 +1,4 @@
-uniform sampler3D BlockGrid;
+uniform sampler2D BlockGrid;
 uniform vec3 GridOrigin;
 
 #define VOXELSHADOW_GRID_SIZE 64
@@ -26,7 +26,9 @@ float voxelshadowVisibility(vec3 fragPos, vec3 lightPos) {
 
     for (int i = 0; i < VOXELSHADOW_MAX_STEPS; i++) {
         if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(VOXELSHADOW_GRID_SIZE)))) break;
-        if (i > 0 && texelFetch(BlockGrid, cell, 0).r > 0.5) return 0.0;
+        int index = cell.x + VOXELSHADOW_GRID_SIZE * (cell.y + VOXELSHADOW_GRID_SIZE * cell.z);
+        ivec2 address = ivec2(index % 512, index / 512);
+        if (i > 0 && texelFetch(BlockGrid, address, 0).r > 0.5) return 0.0;
 
         if (tMax.x < tMax.y && tMax.x < tMax.z) {
             if (tMax.x >= rayLen) break;

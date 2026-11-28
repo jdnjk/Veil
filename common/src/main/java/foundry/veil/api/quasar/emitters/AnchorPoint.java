@@ -4,8 +4,8 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.LevelRenderer;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.rendertype.RenderType;
+import foundry.veil.api.client.render.CachedBufferSource;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
@@ -61,10 +61,10 @@ public class AnchorPoint {
         transformMatrix = offset;
     }
 
-    public void render(PoseStack stack, MultiBufferSource source, float scalar) {
+    public void render(PoseStack stack, CachedBufferSource source, float scalar) {
         stack.pushPose();
         stack.translate(transformMatrix.x(), transformMatrix.y(), transformMatrix.z());
-        VertexConsumer consumer = source.getBuffer(RenderType.lines());
+        VertexConsumer consumer = source.getBuffer(RenderTypes.lines());
         stack.scale(1 / 16f, 1 / 16f, 1 / 16f);
         LevelRenderer.renderLineBox(stack, consumer, new AABB(-0.5, -0.5, -0.5, 0.5, 0.5, 0.5), 1, 1, 1, 1);
         stack.popPose();

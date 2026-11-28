@@ -49,7 +49,7 @@ public final class InitSubEmitterModuleData implements ParticleModuleData, Edito
 
         if (ImGui.inputTextWithHint("subemitter", "namespace:path", textInput)) {
             Identifier location = Identifier.parse(textInput.get());
-            QuasarParticles.registryAccess().registry(QuasarParticles.EMITTER).map(registry -> registry.get(location))
+            QuasarParticles.registryAccess().lookup(QuasarParticles.EMITTER).map(registry -> registry.getValue(location))
                     .ifPresent(data -> this.subEmitter = location);
         }
     }

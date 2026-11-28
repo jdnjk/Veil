@@ -223,7 +223,7 @@ public class Line {
             Vector3f topOffset = new Vector3f(0, (width / 2f), 0);
             Vector3f bottomOffset = new Vector3f(0, -(width / 2f), 0);
             if (billboard) {
-//                Vector3f cameraDirection = new Vector3f(Minecraft.getInstance().gameRenderer.getMainCamera().getPosition().subtract(curvePoints[i]).normalize());
+//                Vector3f cameraDirection = new Vector3f(Minecraft.getInstance().gameRenderer.mainCamera().position().subtract(curvePoints[i]).normalize());
 //                Vector3f dirToNextPoint = new Vector3f(curvePoints[Math.min(i + frequency, curvePoints.length - 1)].subtract(curvePoints[i]).normalize());
 //                Vector3f axis = cameraDirection.copy();
 //                // invert the axis

@@ -1,5 +1,6 @@
 package foundry.veil.api.client.render.shader.program;
 
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.backend.opengl.GlStateManager;
 import com.mojang.renderpearl.backend.opengl.Uniform;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -66,7 +67,7 @@ public interface ShaderProgram extends NativeResource, UniformAccess, TextureUni
      *
      * @param mode The expected draw mode
      */
-    default void setDefaultUniforms(VertexFormat.Mode mode) {
+    default void setDefaultUniforms(PrimitiveTopology mode) {
         this.setDefaultUniforms(mode, RenderSystem.getModelViewMatrix(), RenderSystem.getProjectionMatrix());
     }
 
@@ -77,7 +78,7 @@ public interface ShaderProgram extends NativeResource, UniformAccess, TextureUni
      * @param modelViewMatrix  The view matrix transform
      * @param projectionMatrix The projection matrix transform
      */
-    void setDefaultUniforms(VertexFormat.Mode mode, Matrix4fc modelViewMatrix, Matrix4fc projectionMatrix);
+    void setDefaultUniforms(PrimitiveTopology mode, Matrix4fc modelViewMatrix, Matrix4fc projectionMatrix);
 
     /**
      * @return The OpenGL id of this program

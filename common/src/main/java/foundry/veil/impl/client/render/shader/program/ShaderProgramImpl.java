@@ -1,5 +1,6 @@
 package foundry.veil.impl.client.render.shader.program;
 
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.google.common.base.Suppliers;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.renderpearl.backend.opengl.GlStateManager;
@@ -283,7 +284,7 @@ public class ShaderProgramImpl implements ShaderProgram {
     }
 
     @Override
-    public void setDefaultUniforms(VertexFormat.Mode mode, Matrix4fc modelViewMatrix, Matrix4fc projectionMatrix) {
+    public void setDefaultUniforms(PrimitiveTopology mode, Matrix4fc modelViewMatrix, Matrix4fc projectionMatrix) {
         this.wrapper.get().setDefaultUniforms(mode, MODEL_VIEW_MATRIX.set(modelViewMatrix), PROJECTION_MATRIX.set(projectionMatrix), Minecraft.getInstance().getWindow());
     }
 

@@ -1,46 +1,18 @@
 package foundry.veil.forge.platform;
 
-import com.google.common.collect.BiMap;
-import com.google.common.collect.HashBiMap;
-import foundry.veil.api.client.render.MatrixStack;
-import foundry.veil.api.client.render.VeilRenderBridge;
+import foundry.veil.impl.client.render.pipeline.RenderStageDispatcher;
 import foundry.veil.api.event.*;
 import foundry.veil.forge.event.*;
 import foundry.veil.platform.VeilEventPlatform;
-import net.minecraft.client.Camera;
-import net.minecraft.client.DeltaTracker;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.LevelRenderer;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.culling.Frustum;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.ModLoadingContext;
-import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import org.jetbrains.annotations.ApiStatus;
-import org.jetbrains.annotations.Nullable;
-import org.joml.Matrix4f;
-
-import java.util.Map;
 
 @SuppressWarnings({"Convert2MethodRef", "RedundantCast"})
 @ApiStatus.Internal
 public class NeoForgeVeilEventPlatform implements VeilEventPlatform {
-
-    private static final BiMap<VeilRenderLevelStageEvent.Stage, RenderLevelStageEvent.Stage> STAGE_MAPPING = HashBiMap.create(Map.ofEntries(
-            Map.entry(VeilRenderLevelStageEvent.Stage.AFTER_SKY, RenderLevelStageEvent.Stage.AFTER_SKY),
-            Map.entry(VeilRenderLevelStageEvent.Stage.AFTER_SOLID_BLOCKS, RenderLevelStageEvent.Stage.AFTER_SOLID_BLOCKS),
-            Map.entry(VeilRenderLevelStageEvent.Stage.AFTER_CUTOUT_MIPPED_BLOCKS, RenderLevelStageEvent.Stage.AFTER_CUTOUT_MIPPED_BLOCKS_BLOCKS),
-            Map.entry(VeilRenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS, RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS),
-            Map.entry(VeilRenderLevelStageEvent.Stage.AFTER_ENTITIES, RenderLevelStageEvent.Stage.AFTER_ENTITIES),
-            Map.entry(VeilRenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES, RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES),
-            Map.entry(VeilRenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS, RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS),
-            Map.entry(VeilRenderLevelStageEvent.Stage.AFTER_TRIPWIRE_BLOCKS, RenderLevelStageEvent.Stage.AFTER_TRIPWIRE_BLOCKS),
-            Map.entry(VeilRenderLevelStageEvent.Stage.AFTER_PARTICLES, RenderLevelStageEvent.Stage.AFTER_PARTICLES),
-            Map.entry(VeilRenderLevelStageEvent.Stage.AFTER_WEATHER, RenderLevelStageEvent.Stage.AFTER_WEATHER),
-            Map.entry(VeilRenderLevelStageEvent.Stage.AFTER_LEVEL, RenderLevelStageEvent.Stage.AFTER_LEVEL)
-    ));
 
     private IEventBus getModBus() {
         ModContainer container = ModLoadingContext.get().getActiveContainer();
@@ -78,17 +50,7 @@ public class NeoForgeVeilEventPlatform implements VeilEventPlatform {
 
     @Override
     public void onVeilRegisterFixedBuffers(VeilRegisterFixedBuffersEvent event) {
-        this.getModBus().<ForgeVeilRegisterFixedBuffersEvent>addListener(forgeEvent -> event.onRegisterFixedBuffers((stage, renderType) -> {
-            if (stage == null) {
-                forgeEvent.register(null, renderType);
-                return;
-            }
-
-            RenderLevelStageEvent.Stage forgeStage = getForgeStage(stage);
-            if (forgeStage != null) {
-                forgeEvent.register(forgeStage, renderType);
-            }
-        }));
+        this.getModBus().<ForgeVeilRegisterFixedBuffersEvent>addListener(forgeEvent -> event.onRegisterFixedBuffers(forgeEvent::register));
     }
 
     @Override
@@ -108,23 +70,7 @@ public class NeoForgeVeilEventPlatform implements VeilEventPlatform {
 
     @Override
     public void onVeilRenderLevelStage(VeilRenderLevelStageEvent event) {
-        NeoForge.EVENT_BUS.<RenderLevelStageEvent>addListener(forgeEvent -> {
-            VeilRenderLevelStageEvent.Stage stage = getVeilStage(forgeEvent.getStage());
-            if (stage == null) {
-                return;
-            }
-
-            LevelRenderer levelRenderer = forgeEvent.getLevelRenderer();
-            MultiBufferSource.BufferSource bufferSource = Minecraft.getInstance().renderBuffers().bufferSource();
-            MatrixStack poseStack = VeilRenderBridge.create(forgeEvent.getPoseStack());
-            Matrix4f modelViewMatrix = forgeEvent.getModelViewMatrix();
-            Matrix4f projectionMatrix = forgeEvent.getProjectionMatrix();
-            int renderTick = forgeEvent.getRenderTick();
-            DeltaTracker deltaTracker = forgeEvent.getPartialTick();
-            Camera camera = forgeEvent.getCamera();
-            Frustum frustum = forgeEvent.getFrustum();
-            event.onRenderLevelStage(stage, levelRenderer, bufferSource, poseStack, modelViewMatrix, projectionMatrix, renderTick, deltaTracker, camera, frustum);
-        });
+        RenderStageDispatcher.addListener(event);
     }
 
     @Override
@@ -135,13 +81,5 @@ public class NeoForgeVeilEventPlatform implements VeilEventPlatform {
     @Override
     public void onVeilDynamicBuffersChanged(VeilDynamicBuffersChangedEvent event) {
         this.getModBus().<ForgeVeilDynamicBuffersChangedEvent>addListener(forgeEvent -> event.onVeilDynamicBuffersChanged(forgeEvent.getChange()));
-    }
-
-    public static @Nullable RenderLevelStageEvent.Stage getForgeStage(VeilRenderLevelStageEvent.Stage stage) {
-        return STAGE_MAPPING.get(stage);
-    }
-
-    public static @Nullable VeilRenderLevelStageEvent.Stage getVeilStage(RenderLevelStageEvent.Stage stage) {
-        return STAGE_MAPPING.inverse().get(stage);
     }
 }

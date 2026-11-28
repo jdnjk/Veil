@@ -46,8 +46,8 @@ public class Torus implements EmitterShape {
             float z1 = (float) (z + Math.sin(Math.toRadians(angle)) * radius);
             float x2 = (float) (x + Math.cos(Math.toRadians(angle + angleStep)) * radius);
             float z2 = (float) (z + Math.sin(Math.toRadians(angle + angleStep)) * radius);
-            consumer.addVertex(stack.last().pose(), x1, y, z1).setColor(0.15f, 0.15f, 1, 1).setNormal(0, 1, 0);
-            consumer.addVertex(stack.last().pose(), x2, y, z2).setColor(0.15f, 0.15f, 1, 1).setNormal(0, 1, 0);
+            consumer.addVertex(stack.last().pose(), x1, y, z1).setColor(0.15f, 0.15f, 1, 1).setNormal(0, 1, 0).setLineWidth(1.0F);
+            consumer.addVertex(stack.last().pose(), x2, y, z2).setColor(0.15f, 0.15f, 1, 1).setNormal(0, 1, 0).setLineWidth(1.0F);
             angle += angleStep;
         }
     }

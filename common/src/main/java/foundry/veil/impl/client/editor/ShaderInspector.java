@@ -1,6 +1,13 @@
 package foundry.veil.impl.client.editor;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
+import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.ShaderType;
+import com.mojang.renderpearl.api.vertex.VertexFormat;
+import com.mojang.renderpearl.backend.opengl.GlRenderPipeline;
+import com.mojang.renderpearl.frontend.FrontendRenderPipeline;
 import foundry.imgui.api.ImGuiMC;
 import foundry.veil.Veil;
 import foundry.veil.api.client.editor.SingleWindowInspector;
@@ -11,23 +18,16 @@ import foundry.veil.api.client.render.shader.program.ShaderProgram;
 import foundry.veil.api.client.render.shader.program.ShaderUniformCache;
 import foundry.veil.api.compat.IrisCompat;
 import foundry.veil.api.compat.SodiumCompat;
-import foundry.veil.mixin.debug.accessor.DebugGameRendererAccessor;
-import foundry.veil.mixin.debug.accessor.DebugLevelRendererAccessor;
-import foundry.veil.mixin.debug.accessor.DebugPostChainAccessor;
 import imgui.ImGui;
-import imgui.ImGuiListClipper;
-import imgui.callback.ImListClipperCallback;
 import imgui.flag.*;
 import imgui.type.ImBoolean;
 import imgui.type.ImString;
-import it.unimi.dsi.fastutil.ints.*;
+import it.unimi.dsi.fastutil.ints.IntArraySet;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.ints.IntSets;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
-import it.unimi.dsi.fastutil.objects.Object2IntRBTreeMap;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.EffectInstance;
-import net.minecraft.client.renderer.PostChain;
-import net.minecraft.client.renderer.PostPass;
-import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.ResourceManager;
@@ -36,29 +36,31 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.NativeResource;
 
-import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.util.*;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
-import java.util.function.ObjIntConsumer;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
-import static org.lwjgl.opengl.ARBProgramInterfaceQuery.GL_SHADER_STORAGE_BLOCK;
-import static org.lwjgl.opengl.ARBProgramInterfaceQuery.glGetProgramResourceiv;
 import static org.lwjgl.opengl.GL20C.*;
 import static org.lwjgl.opengl.GL21C.*;
 import static org.lwjgl.opengl.GL30C.*;
+import static org.lwjgl.opengl.GL31C.*;
 import static org.lwjgl.opengl.GL32C.GL_GEOMETRY_SHADER;
 import static org.lwjgl.opengl.GL40C.*;
-import static org.lwjgl.opengl.GL43C.GL_BUFFER_BINDING;
 import static org.lwjgl.opengl.GL43C.GL_COMPUTE_SHADER;
 
+/**
+ * Lists every shader pipeline known to the game and Veil.
+ * <p>
+ * Pipeline and Veil program metadata is shown on every backend. Raw program introspection (live uniform values,
+ * active uniform blocks) is only available on the OpenGL backend, since RenderPearl does not expose reflection.
+ */
 @ApiStatus.Internal
 public class ShaderInspector extends SingleWindowInspector implements ResourceManagerReloadListener {
 
@@ -75,11 +77,9 @@ public class ShaderInspector extends SingleWindowInspector implements ResourceMa
     private static final Component SAMPLERS = Component.translatable("inspector.veil.shader.samplers");
     private static final Component UNIFORMS = Component.translatable("inspector.veil.shader.uniforms");
     private static final Component UNIFORM_BLOCKS = Component.translatable("inspector.veil.shader.uniform_blocks");
-    private static final Component STORAGE_BLOCKS = Component.translatable("inspector.veil.shader.storage_blocks");
 
-    //    private final CodeEditor codeEditor;
     private final ImBoolean shaderInfoVisible;
-    private final Object2IntMap<Identifier> shaders;
+    private final Map<Identifier, ShaderEntry> shaders;
 
     private final ImString programFilterText;
     private Pattern programFilter;
@@ -90,7 +90,7 @@ public class ShaderInspector extends SingleWindowInspector implements ResourceMa
     private final Set<String> removedDefinitions;
 
     public ShaderInspector() {
-        this.shaders = new Object2IntRBTreeMap<>((a, b) -> {
+        this.shaders = new TreeMap<>((a, b) -> {
             int compare = a.getNamespace().compareTo(b.getNamespace());
             if (compare == 0) {
                 return a.getPath().compareTo(b.getPath());
@@ -98,8 +98,6 @@ public class ShaderInspector extends SingleWindowInspector implements ResourceMa
             return compare;
         });
 
-//        this.codeEditor = new CodeEditor(TITLE, null);
-//        this.codeEditor.getEditor().setLanguageDefinition(VeilLanguageDefinitions.glsl());
         this.shaderInfoVisible = new ImBoolean(false);
 
         this.programFilterText = new ImString(128);
@@ -112,35 +110,25 @@ public class ShaderInspector extends SingleWindowInspector implements ResourceMa
     }
 
     private void setSelectedProgram(@Nullable Identifier name) {
-        if (this.selectedProgram != null) {
-            this.selectedProgram.free();
-        }
-
         if (name != null && this.shaders.containsKey(name)) {
-            int program = this.shaders.getInt(name);
-            if (glIsProgram(program)) {
-                this.selectedProgram = SelectedProgram.create(name, program);
+            try {
+                this.selectedProgram = SelectedProgram.create(this.shaders.get(name));
                 return;
-            } else {
-                Veil.LOGGER.error("Compiled shader does not exist for program: {}", name);
+            } catch (Exception e) {
+                Veil.LOGGER.error("Failed to inspect shader program: {}", name, e);
             }
         }
 
         this.selectedProgram = null;
     }
 
-    private void setEditShaderSource(int shader) {
-//        this.codeEditor.show(null, glGetShaderSource(shader));
-    }
-
     private void reloadShaders() {
-        if (this.selectedProgram != null) {
-            this.selectedProgram.update();
-        }
         this.shaders.clear();
-        TabSource.values()[this.selectedTab].addShaders(this.shaders::put);
-        if (this.isShaderInvalid() || (this.selectedProgram != null && !this.shaders.containsKey(this.selectedProgram.name))) {
+        TabSource.values()[this.selectedTab].addShaders((name, entry) -> this.shaders.put(name, entry));
+        if (this.isShaderInvalid() || (this.selectedProgram != null && !this.shaders.containsKey(this.selectedProgram.entry.name()))) {
             this.setSelectedProgram(null);
+        } else if (this.selectedProgram != null) {
+            this.setSelectedProgram(this.selectedProgram.entry.name());
         }
     }
 
@@ -160,7 +148,6 @@ public class ShaderInspector extends SingleWindowInspector implements ResourceMa
 
     @Override
     protected void renderComponents() {
-//        this.codeEditor.getEditor().setReadOnly(true);
         this.removedDefinitions.clear();
 
         ImGui.beginChild("##shader_programs", ImGui.getContentRegionAvailX() * 2 / 3, 0);
@@ -206,9 +193,9 @@ public class ShaderInspector extends SingleWindowInspector implements ResourceMa
         }
 
         if (ImGui.beginListBox("##programs", ImGui.getContentRegionAvailX(), -Float.MIN_VALUE)) {
-            for (Object2IntMap.Entry<Identifier> entry : this.shaders.object2IntEntrySet()) {
+            for (Map.Entry<Identifier, ShaderEntry> entry : this.shaders.entrySet()) {
                 Identifier name = entry.getKey();
-                boolean selected = this.selectedProgram != null && name.equals(this.selectedProgram.name);
+                boolean selected = this.selectedProgram != null && name.equals(this.selectedProgram.entry.name());
 
                 if (this.programFilter != null && !this.programFilter.matcher(name.toString()).find()) {
                     if (selected) {
@@ -224,10 +211,12 @@ public class ShaderInspector extends SingleWindowInspector implements ResourceMa
                 ImGui.sameLine();
                 VeilImGuiUtil.resourceLocation(name);
 
-                ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, 0, ImGui.getStyle().getItemSpacingY());
-                ImGui.sameLine();
-                ImGui.text(" (" + entry.getIntValue() + ")");
-                ImGui.popStyleVar();
+                if (entry.getValue().glProgram() > 0) {
+                    ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, 0, ImGui.getStyle().getItemSpacingY());
+                    ImGui.sameLine();
+                    ImGui.text(" (" + entry.getValue().glProgram() + ")");
+                    ImGui.popStyleVar();
+                }
             }
 
             ImGui.endListBox();
@@ -300,118 +289,158 @@ public class ShaderInspector extends SingleWindowInspector implements ResourceMa
 
         super.render();
 
-//        this.codeEditor.renderWindow();
         if (this.shaderInfoVisible.get()) {
             ImGui.setNextWindowSizeConstraints(500, 600, Float.MAX_VALUE, Float.MAX_VALUE);
             if (ImGui.begin(SHADER_INFO_WINDOW.getString(), this.shaderInfoVisible, ImGuiWindowFlags.NoSavedSettings)) {
                 boolean invalid = this.isShaderInvalid();
                 ImGui.beginDisabled(invalid);
-                int program = invalid ? 0 : this.selectedProgram.programId;
-                ShaderUniformCache uniforms = this.selectedProgram != null ? this.selectedProgram.uniforms : null;
+                if (!invalid) {
+                    SelectedProgram selected = this.selectedProgram;
+                    ImGui.text(selected.entry.name().toString());
+                    ImGui.separator();
 
-                if (ImGui.collapsingHeader(SAMPLERS.getString(), ImGuiTreeNodeFlags.DefaultOpen) && !invalid) {
-                    ImGui.indent();
-                    for (Map.Entry<String, ShaderUniformCache.Uniform> entry : uniforms.getSamplers().entrySet()) {
-                        ImGui.selectable(entry.getKey() + ": " + glGetUniformi(program, entry.getValue().location()));
+                    if (selected.entry.pipeline() != null) {
+                        this.renderPipelineInfo(selected.entry.pipeline(), selected.compiled);
                     }
-                    ImGui.unindent();
-                }
-
-                if (ImGui.collapsingHeader(UNIFORMS.getString(), ImGuiTreeNodeFlags.DefaultOpen) && !invalid) {
-                    ImGui.indent();
-                    List<Map.Entry<String, ShaderUniformCache.Uniform>> sorted = uniforms.getUniforms()
-                            .entrySet()
-                            .stream()
-                            .filter(entry -> !uniforms.hasSampler(entry.getKey()))
-                            .sorted(Comparator.comparingInt(entry -> entry.getValue().location()))
-                            .toList();
-                    for (Map.Entry<String, ShaderUniformCache.Uniform> entry : sorted) {
-                        String name = entry.getKey();
-                        ShaderUniformCache.Uniform uniform = entry.getValue();
-                        ImGui.selectable(this.formatUniform(name, program, uniform));
+                    if (selected.entry.program() != null) {
+                        this.renderVeilProgramInfo(selected.entry.program());
                     }
-                    ImGui.unindent();
-                }
-
-                if (ImGui.collapsingHeader(UNIFORM_BLOCKS.getString(), ImGuiTreeNodeFlags.DefaultOpen) && !invalid) {
-                    ImGui.indent();
-                    List<Map.Entry<String, ShaderUniformCache.UniformBlock>> sorted = uniforms.getUniformBlocks()
-                            .entrySet()
-                            .stream()
-                            .sorted(Comparator.comparingInt(entry -> entry.getValue().index()))
-                            .toList();
-                    for (Map.Entry<String, ShaderUniformCache.UniformBlock> entry : sorted) {
-                        String blockName = entry.getKey();
-                        if (ImGui.collapsingHeader(blockName)) {
-                            ImGui.indent();
-
-                            ShaderUniformCache.UniformBlock block = entry.getValue();
-                            int buffer = glGetIntegeri(GL_UNIFORM_BUFFER_BINDING, glGetActiveUniformBlocki(program, block.index(), GL_UNIFORM_BLOCK_BINDING));
-                            RenderSystem.glBindBuffer(GL_COPY_READ_BUFFER, buffer);
-                            ByteBuffer data = glMapBuffer(GL_COPY_READ_BUFFER, GL_READ_ONLY, block.size(), null);
-                            for (ShaderUniformCache.Uniform field : block.fields()) {
-                                String name = field.name().startsWith(blockName) ? field.name().substring(blockName.length() + 1) : field.name();
-                                ImGui.selectable(data != null ? this.formatBuffer(name, data, field, 0) : name);
-                            }
-                            glUnmapBuffer(GL_COPY_READ_BUFFER);
-                            ImGui.unindent();
-                        }
+                    if (selected.glProgram > 0 && VeilRenderSystem.isOpenGl()) {
+                        this.renderGlProgramInfo(selected.glProgram);
                     }
-                    ImGui.unindent();
                 }
-
-                ImGui.beginDisabled(!VeilRenderSystem.shaderStorageBufferSupported());
-                if (ImGui.collapsingHeader(STORAGE_BLOCKS.getString(), ImGuiTreeNodeFlags.DefaultOpen) && !invalid) {
-                    ImGui.indent();
-                    List<Map.Entry<String, ShaderUniformCache.StorageBlock>> sorted = uniforms.getStorageBlocks()
-                            .entrySet()
-                            .stream()
-                            .sorted(Comparator.comparingInt(entry -> entry.getValue().index()))
-                            .toList();
-                    try (MemoryStack stack = MemoryStack.stackPush()) {
-                        IntBuffer properties = stack.ints(GL_BUFFER_BINDING);
-                        IntBuffer buffer = stack.mallocInt(1);
-
-                        for (Map.Entry<String, ShaderUniformCache.StorageBlock> entry : sorted) {
-                            String blockName = entry.getKey();
-                            if (ImGui.collapsingHeader(blockName)) {
-                                ImGui.indent();
-
-                                ShaderUniformCache.StorageBlock block = entry.getValue();
-                                glGetProgramResourceiv(program, GL_SHADER_STORAGE_BLOCK, block.index(), properties, null, buffer);
-                                RenderSystem.glBindBuffer(GL_COPY_READ_BUFFER, buffer.get(0));
-                                int size = block.array() ? glGetBufferParameteri(GL_COPY_READ_BUFFER, GL_BUFFER_SIZE) : block.size();
-                                ByteBuffer data = glMapBuffer(GL_COPY_READ_BUFFER, GL_READ_ONLY, size, null);
-
-                                ShaderUniformCache.Uniform[] fields = block.fields();
-                                for (int i = 0; i < fields.length; i++) {
-                                    ShaderUniformCache.Uniform field = fields[i];
-                                    String name = field.name().startsWith(blockName) ? field.name().substring(blockName.length() + 1) : field.name();
-
-                                    if (block.array() && i >= fields.length - 1 && data != null) {
-                                        ImGuiListClipper.forEach((data.limit() - field.offset()) / block.arrayStride(), (int) ImGui.getTextLineHeightWithSpacing(), new ImListClipperCallback() {
-                                            @Override
-                                            public void accept(int index) {
-                                                ImGui.selectable(ShaderInspector.this.formatBuffer(name, data, field, index));
-                                            }
-                                        });
-                                        continue;
-                                    }
-
-                                    ImGui.selectable(data != null ? this.formatBuffer(name, data, field, 0) : name);
-                                }
-                                glUnmapBuffer(GL_COPY_READ_BUFFER);
-                                ImGui.unindent();
-                            }
-                        }
-                    }
-                    ImGui.unindent();
-                }
-                ImGui.endDisabled();
-
                 ImGui.endDisabled();
             }
             ImGui.end();
+        }
+    }
+
+    private void renderPipelineInfo(RenderPipeline pipeline, @Nullable CompiledRenderPipeline compiled) {
+        if (ImGui.collapsingHeader("Pipeline", ImGuiTreeNodeFlags.DefaultOpen)) {
+            ImGui.indent();
+            ImGui.selectable("Location: " + pipeline.getLocation());
+            for (Map.Entry<ShaderType, Identifier> entry : pipeline.getShaders().entrySet()) {
+                ImGui.selectable(entry.getKey() + ": " + entry.getValue());
+            }
+            ImGui.selectable("Topology: " + pipeline.getPrimitiveTopology());
+            ImGui.selectable("Polygon Mode: " + pipeline.getPolygonMode());
+            ImGui.selectable("Cull: " + pipeline.isCull());
+            ImGui.selectable("Depth Stencil: " + pipeline.getDepthStencilState());
+            List<VertexFormat> bindings = pipeline.getVertexFormatBindings();
+            for (int i = 0; i < bindings.size(); i++) {
+                ImGui.selectable("Vertex Binding " + i + ": " + bindings.get(i));
+            }
+            if (!pipeline.getShaderDefines().isEmpty()) {
+                ImGui.selectable("Defines: " + pipeline.getShaderDefines());
+            }
+            ImGui.unindent();
+        }
+
+        if (ImGui.collapsingHeader(UNIFORMS.getString(), ImGuiTreeNodeFlags.DefaultOpen)) {
+            ImGui.indent();
+            List<BindGroupLayout> layouts = pipeline.getBindGroupLayouts();
+            for (int i = 0; i < layouts.size(); i++) {
+                for (BindGroupLayout.UniformDescription uniform : layouts.get(i).uniforms()) {
+                    ImGui.selectable("[" + i + "] " + uniform.type() + " " + uniform.name() + (uniform.gpuFormat() != null ? " (" + uniform.gpuFormat() + ")" : ""));
+                }
+            }
+            if (compiled instanceof FrontendRenderPipeline frontend && frontend.pushConstantSize() > 0) {
+                ImGui.selectable("Push Constants: " + frontend.pushConstantSize() + " bytes");
+            }
+            ImGui.unindent();
+        }
+    }
+
+    private void renderVeilProgramInfo(ShaderProgram program) {
+        ShaderUniformCache uniforms = program.getUniformCache();
+
+        if (ImGui.collapsingHeader(SAMPLERS.getString(), ImGuiTreeNodeFlags.DefaultOpen)) {
+            ImGui.indent();
+            for (Map.Entry<String, ShaderUniformCache.Uniform> entry : uniforms.getSamplers().entrySet()) {
+                ImGui.selectable(ShaderUniformCache.getName(entry.getValue().type()) + " " + entry.getKey());
+            }
+            ImGui.unindent();
+        }
+
+        if (ImGui.collapsingHeader(UNIFORM_BLOCKS.getString(), ImGuiTreeNodeFlags.DefaultOpen)) {
+            ImGui.indent();
+            List<Map.Entry<String, ShaderUniformCache.UniformBlock>> sorted = uniforms.getUniformBlocks()
+                    .entrySet()
+                    .stream()
+                    .sorted(Comparator.comparingInt(entry -> entry.getValue().index()))
+                    .toList();
+            for (Map.Entry<String, ShaderUniformCache.UniformBlock> entry : sorted) {
+                ShaderUniformCache.UniformBlock block = entry.getValue();
+                if (ImGui.collapsingHeader(entry.getKey() + (block.size() >= 0 ? " (" + block.size() + " bytes)" : ""))) {
+                    ImGui.indent();
+                    for (ShaderUniformCache.Uniform field : block.fields()) {
+                        ImGui.selectable(field.offset() + ": " + ShaderUniformCache.getName(field.type()) + " " + field.name() + (field.arrayLength() > 1 ? "[" + field.arrayLength() + "]" : ""));
+                    }
+                    ImGui.unindent();
+                }
+            }
+            ImGui.unindent();
+        }
+    }
+
+    /**
+     * Lists the active uniforms of a raw OpenGL program with their current values. OpenGL only.
+     */
+    private void renderGlProgramInfo(int program) {
+        if (!glIsProgram(program)) {
+            return;
+        }
+
+        if (ImGui.collapsingHeader("OpenGL Program " + program)) {
+            ImGui.indent();
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                IntBuffer size = stack.mallocInt(1);
+                IntBuffer type = stack.mallocInt(1);
+
+                int uniformCount = glGetProgrami(program, GL_ACTIVE_UNIFORMS);
+                List<ShaderUniformCache.Uniform> samplers = new ArrayList<>();
+                List<ShaderUniformCache.Uniform> uniforms = new ArrayList<>();
+                for (int i = 0; i < uniformCount; i++) {
+                    String name = glGetActiveUniform(program, i, size, type);
+                    int location = glGetUniformLocation(program, name);
+                    if (location < 0) {
+                        // Uniforms inside of uniform blocks don't have a location
+                        continue;
+                    }
+                    ShaderUniformCache.Uniform uniform = new ShaderUniformCache.Uniform(name, location, 0, type.get(0), size.get(0));
+                    (ShaderUniformCache.isSampler(uniform.type()) ? samplers : uniforms).add(uniform);
+                }
+
+                if (!samplers.isEmpty() && ImGui.collapsingHeader(SAMPLERS.getString() + "##gl")) {
+                    ImGui.indent();
+                    for (ShaderUniformCache.Uniform sampler : samplers) {
+                        ImGui.selectable(sampler.name() + ": " + glGetUniformi(program, sampler.location()));
+                    }
+                    ImGui.unindent();
+                }
+
+                if (!uniforms.isEmpty() && ImGui.collapsingHeader(UNIFORMS.getString() + "##gl")) {
+                    ImGui.indent();
+                    uniforms.sort(Comparator.comparingInt(ShaderUniformCache.Uniform::location));
+                    for (ShaderUniformCache.Uniform uniform : uniforms) {
+                        ImGui.selectable(this.formatUniform(uniform.name(), program, uniform));
+                    }
+                    ImGui.unindent();
+                }
+
+                int blockCount = glGetProgrami(program, GL_ACTIVE_UNIFORM_BLOCKS);
+                if (blockCount > 0 && ImGui.collapsingHeader(UNIFORM_BLOCKS.getString() + "##gl")) {
+                    ImGui.indent();
+                    for (int i = 0; i < blockCount; i++) {
+                        String name = glGetActiveUniformBlockName(program, i);
+                        int dataSize = glGetActiveUniformBlocki(program, i, GL_UNIFORM_BLOCK_DATA_SIZE);
+                        int binding = glGetActiveUniformBlocki(program, i, GL_UNIFORM_BLOCK_BINDING);
+                        ImGui.selectable(name + " (binding " + binding + ", " + dataSize + " bytes)");
+                    }
+                    ImGui.unindent();
+                }
+            }
+            ImGui.unindent();
         }
     }
 
@@ -486,79 +515,6 @@ public class ShaderInspector extends SingleWindowInspector implements ResourceMa
         }
     }
 
-    private String formatBuffer(String name, ByteBuffer buffer, ShaderUniformCache.Uniform uniform, int offset) {
-        return switch (uniform.type()) {
-            case GL_FLOAT ->
-                    this.formatFloats((uniform.offset() + offset) + ": float " + name, i -> buffer.getFloat(uniform.offset() + offset + (i << 2)), 1, 1);
-            case GL_FLOAT_VEC2 ->
-                    this.formatFloats((uniform.offset() + offset) + ": vec2 " + name, i -> buffer.getFloat(uniform.offset() + offset + (i << 2)), 2, 1);
-            case GL_FLOAT_VEC3 ->
-                    this.formatFloats((uniform.offset() + offset) + ": vec3 " + name, i -> buffer.getFloat(uniform.offset() + offset + (i << 2)), 3, 1);
-            case GL_FLOAT_VEC4 ->
-                    this.formatFloats((uniform.offset() + offset) + ": vec4 " + name, i -> buffer.getFloat(uniform.offset() + offset + (i << 2)), 4, 1);
-            case GL_DOUBLE ->
-                    this.formatDoubles((uniform.offset() + offset) + ": double " + name, i -> buffer.getDouble(uniform.offset() + offset + (i << 3)), 1, 1);
-            case GL_DOUBLE_VEC2 ->
-                    this.formatDoubles((uniform.offset() + offset) + ": dvec2 " + name, i -> buffer.getDouble(uniform.offset() + offset + (i << 3)), 2, 1);
-            case GL_DOUBLE_VEC3 ->
-                    this.formatDoubles((uniform.offset() + offset) + ": dvec3 " + name, i -> buffer.getDouble(uniform.offset() + offset + (i << 3)), 3, 1);
-            case GL_DOUBLE_VEC4 ->
-                    this.formatDoubles((uniform.offset() + offset) + ": dvec4 " + name, i -> buffer.getDouble(uniform.offset() + offset + (i << 3)), 4, 1);
-            case GL_INT ->
-                    this.formatInts((uniform.offset() + offset) + ": int " + name, i -> buffer.getInt(uniform.offset() + offset + (i << 2)), 1);
-            case GL_INT_VEC2 ->
-                    this.formatInts((uniform.offset() + offset) + ": ivec2 " + name, i -> buffer.getInt(uniform.offset() + offset + (i << 2)), 2);
-            case GL_INT_VEC3 ->
-                    this.formatInts((uniform.offset() + offset) + ": ivec3 " + name, i -> buffer.getInt(uniform.offset() + offset + (i << 2)), 3);
-            case GL_INT_VEC4 ->
-                    this.formatInts((uniform.offset() + offset) + ": ivec4 " + name, i -> buffer.getInt(uniform.offset() + offset + (i << 2)), 4);
-            case GL_UNSIGNED_INT ->
-                    this.formatUInts((uniform.offset() + offset) + ": uint " + name, i -> buffer.getInt(uniform.offset() + offset + (i << 2)), 1);
-            case GL_UNSIGNED_INT_VEC2 ->
-                    this.formatUInts((uniform.offset() + offset) + ": uvec2 " + name, i -> buffer.getInt(uniform.offset() + offset + (i << 2)), 2);
-            case GL_UNSIGNED_INT_VEC3 ->
-                    this.formatUInts((uniform.offset() + offset) + ": uvec3 " + name, i -> buffer.getInt(uniform.offset() + offset + (i << 2)), 3);
-            case GL_UNSIGNED_INT_VEC4 ->
-                    this.formatUInts((uniform.offset() + offset) + ": uvec4 " + name, i -> buffer.getInt(uniform.offset() + offset + (i << 2)), 4);
-            case GL_FLOAT_MAT2 ->
-                    this.formatFloats((uniform.offset() + offset) + ": mat2 " + name, i -> buffer.getFloat(uniform.offset() + offset + (i << 2)), 2, 2);
-            case GL_FLOAT_MAT3 ->
-                    this.formatFloats((uniform.offset() + offset) + ": mat3 " + name, i -> buffer.getFloat(uniform.offset() + offset + (i << 2)), 3, 3);
-            case GL_FLOAT_MAT4 ->
-                    this.formatFloats((uniform.offset() + offset) + ": mat4 " + name, i -> buffer.getFloat(uniform.offset() + offset + (i << 2)), 4, 4);
-            case GL_FLOAT_MAT2x3 ->
-                    this.formatFloats((uniform.offset() + offset) + ": mat2x3 " + name, i -> buffer.getFloat(uniform.offset() + offset + (i << 2)), 2, 3);
-            case GL_FLOAT_MAT2x4 ->
-                    this.formatFloats((uniform.offset() + offset) + ": mat2x4 " + name, i -> buffer.getFloat(uniform.offset() + offset + (i << 2)), 2, 4);
-            case GL_FLOAT_MAT3x2 ->
-                    this.formatFloats((uniform.offset() + offset) + ": mat3x2 " + name, i -> buffer.getFloat(uniform.offset() + offset + (i << 2)), 3, 2);
-            case GL_FLOAT_MAT3x4 ->
-                    this.formatFloats((uniform.offset() + offset) + ": mat3x4 " + name, i -> buffer.getFloat(uniform.offset() + offset + (i << 2)), 3, 4);
-            case GL_FLOAT_MAT4x2 ->
-                    this.formatFloats((uniform.offset() + offset) + ": mat4x2 " + name, i -> buffer.getFloat(uniform.offset() + offset + (i << 2)), 4, 2);
-            case GL_FLOAT_MAT4x3 ->
-                    this.formatFloats((uniform.offset() + offset) + ": mat4x3 " + name, i -> buffer.getFloat(uniform.offset() + offset + (i << 2)), 4, 3);
-            case GL_DOUBLE_MAT2 ->
-                    this.formatDoubles((uniform.offset() + offset) + ": dmat2 " + name, i -> buffer.getDouble(uniform.offset() + offset + (i << 3)), 2, 2);
-            case GL_DOUBLE_MAT3 ->
-                    this.formatDoubles((uniform.offset() + offset) + ": dmat3 " + name, i -> buffer.getDouble(uniform.offset() + offset + (i << 3)), 3, 3);
-            case GL_DOUBLE_MAT4 ->
-                    this.formatDoubles((uniform.offset() + offset) + ": dmat4 " + name, i -> buffer.getDouble(uniform.offset() + offset + (i << 3)), 4, 4);
-            case GL_DOUBLE_MAT2x3 ->
-                    this.formatDoubles((uniform.offset() + offset) + ": dmat2x3 " + name, i -> buffer.getDouble(uniform.offset() + offset + (i << 3)), 2, 3);
-            case GL_DOUBLE_MAT2x4 ->
-                    this.formatDoubles((uniform.offset() + offset) + ": dmat2x4 " + name, i -> buffer.getDouble(uniform.offset() + offset + (i << 3)), 2, 4);
-            case GL_DOUBLE_MAT3x2 ->
-                    this.formatDoubles((uniform.offset() + offset) + ": dmat3x2 " + name, i -> buffer.getDouble(uniform.offset() + offset + (i << 3)), 3, 2);
-            case GL_DOUBLE_MAT3x4 ->
-                    this.formatDoubles((uniform.offset() + offset) + ": dmat3x4 " + name, i -> buffer.getDouble(uniform.offset() + offset + (i << 3)), 3, 4);
-            case GL_DOUBLE_MAT4x2 ->
-                    this.formatDoubles((uniform.offset() + offset) + ": dmat4x2 " + name, i -> buffer.getDouble(uniform.offset() + offset + (i << 3)), 4, 2);
-            case GL_DOUBLE_MAT4x3 ->
-                    this.formatDoubles((uniform.offset() + offset) + ": dmat4x3 " + name, i -> buffer.getDouble(uniform.offset() + offset + (i << 3)), 4, 3);
-            default -> name;
-        };
-    }
 
     private String formatUniformFloats(MemoryStack stack, String key, int program, int location, int cols, int rows) {
         FloatBuffer values = stack.mallocFloat(rows * cols);
@@ -675,7 +631,7 @@ public class ShaderInspector extends SingleWindowInspector implements ResourceMa
     //</editor-fold>
 
     private void openShaderButton(int type) {
-        boolean disabled = this.isShaderInvalid() || !this.selectedProgram.shaders.containsKey(type);
+        boolean disabled = this.isShaderInvalid() || !this.selectedProgram.shaderTypes.contains(type);
         ImGui.beginDisabled(disabled);
 
         if (disabled) {
@@ -683,9 +639,7 @@ public class ShaderInspector extends SingleWindowInspector implements ResourceMa
         }
 
         ImGui.beginDisabled();
-        if (ImGui.button(DeviceInfoViewer.getShaderName(type).getString())) {
-            this.setEditShaderSource(this.selectedProgram.shaders.get(type));
-        }
+        ImGui.button(DeviceInfoViewer.getShaderName(type).getString());
         if (ImGui.isItemHovered()) {
             ImGui.beginTooltip();
             ImGui.text("Text Editing is no longer supported in ImGui\nThis will be re-implemented in a future release");
@@ -715,11 +669,7 @@ public class ShaderInspector extends SingleWindowInspector implements ResourceMa
     @Override
     public void free() {
         super.free();
-//        this.codeEditor.free();
-        if (this.selectedProgram != null) {
-            this.selectedProgram.free();
-            this.selectedProgram = null;
-        }
+        this.selectedProgram = null;
     }
 
     @Override
@@ -729,113 +679,127 @@ public class ShaderInspector extends SingleWindowInspector implements ResourceMa
         }
     }
 
-    private record SelectedProgram(Identifier name,
-                                   int programId,
-                                   Int2IntMap shaders,
-                                   ShaderUniformCache uniforms,
-                                   Int2ObjectMap<ByteBuffer> data) implements NativeResource {
+    /**
+     * A single shader known to the inspector.
+     *
+     * @param name      The name of the shader
+     * @param pipeline  The RenderPearl pipeline, if known
+     * @param program   The Veil program, if this is a Veil shader
+     * @param glProgram The raw OpenGL program id or <code>0</code> if not known
+     */
+    private record ShaderEntry(Identifier name, @Nullable RenderPipeline pipeline, @Nullable ShaderProgram program, int glProgram) {
+    }
 
-        public static SelectedProgram create(Identifier name, int program) {
-            int[] attachedShaders = new int[glGetProgrami(program, GL_ATTACHED_SHADERS)];
-            glGetAttachedShaders(program, null, attachedShaders);
+    private record SelectedProgram(ShaderEntry entry, @Nullable CompiledRenderPipeline compiled, int glProgram, IntSet shaderTypes) {
 
-            Int2IntMap shaders = new Int2IntArrayMap(attachedShaders.length);
-            for (int shader : attachedShaders) {
-                shaders.put(glGetShaderi(shader, GL_SHADER_TYPE), shader);
+        public static SelectedProgram create(ShaderEntry entry) {
+            CompiledRenderPipeline compiled = entry.pipeline() != null ? getCompiledPipeline(entry.pipeline()) : null;
+            int glProgram = entry.glProgram() > 0 ? entry.glProgram() : getGlProgram(compiled);
+
+            IntSet shaderTypes = new IntArraySet();
+            if (entry.program() != null) {
+                shaderTypes.addAll(entry.program().getShaders().keySet());
+            } else if (entry.pipeline() != null) {
+                for (ShaderType type : entry.pipeline().getShaders().keySet()) {
+                    shaderTypes.add(switch (type) {
+                        case VERTEX -> GL_VERTEX_SHADER;
+                        case FRAGMENT -> GL_FRAGMENT_SHADER;
+                    });
+                }
+            } else if (glProgram > 0 && VeilRenderSystem.isOpenGl() && glIsProgram(glProgram)) {
+                int[] attachedShaders = new int[glGetProgrami(glProgram, GL_ATTACHED_SHADERS)];
+                glGetAttachedShaders(glProgram, null, attachedShaders);
+                for (int shader : attachedShaders) {
+                    shaderTypes.add(glGetShaderi(shader, GL_SHADER_TYPE));
+                }
             }
-
-            ShaderUniformCache cache = new ShaderUniformCache(() -> program);
-            Int2ObjectArrayMap<ByteBuffer> data = new Int2ObjectArrayMap<>(cache.getUniformBlocks().size());
-            return new SelectedProgram(name, program, Int2IntMaps.unmodifiable(shaders), cache, data);
+            return new SelectedProgram(entry, compiled, glProgram, IntSets.unmodifiable(shaderTypes));
         }
 
         public boolean isShaderInvalid() {
-            return this.programId == 0 || !glIsProgram(this.programId);
+            if (this.entry.program() != null) {
+                return !this.entry.program().isValid();
+            }
+            if (this.entry.pipeline() != null) {
+                return false;
+            }
+            return this.glProgram <= 0 || !VeilRenderSystem.isOpenGl() || !glIsProgram(this.glProgram);
         }
+    }
 
-        public void update() {
-            this.uniforms.clear();
+    private static @Nullable CompiledRenderPipeline getCompiledPipeline(RenderPipeline pipeline) {
+        try {
+            return RenderSystem.getCompiledPipelineNullable(pipeline);
+        } catch (Exception e) {
+            Veil.LOGGER.debug("Failed to get compiled pipeline: {}", pipeline.getLocation(), e);
+            return null;
         }
+    }
 
-        @Override
-        public void free() {
-            this.uniforms.clear();
+    /**
+     * Retrieves the OpenGL program id of a compiled pipeline. Always returns <code>0</code> on other backends.
+     */
+    private static int getGlProgram(@Nullable CompiledRenderPipeline compiled) {
+        if (!VeilRenderSystem.isOpenGl()) {
+            return 0;
         }
+        if (compiled instanceof FrontendRenderPipeline frontend && frontend.backendRenderPipeline() instanceof GlRenderPipeline glPipeline) {
+            return glPipeline.program().getProgramId();
+        }
+        return 0;
     }
 
     private enum TabSource {
         VANILLA(Component.translatable("inspector.veil.shader.source.vanilla")) {
             @Override
-            public void addShaders(ObjIntConsumer<Identifier> registry) {
-                DebugGameRendererAccessor accessor = (DebugGameRendererAccessor) Minecraft.getInstance().gameRenderer;
-                Map<String, ShaderInstance> shaders = accessor.getShaders();
-                for (ShaderInstance shader : shaders.values()) {
-                    String name = shader.getName().isBlank() ? Integer.toString(shader.getId()) : shader.getName();
-                    registry.accept(Identifier.parse(name), shader.getId());
+            public void addShaders(BiConsumer<Identifier, ShaderEntry> registry) {
+                for (RenderPipeline pipeline : RenderPipelines.requiredPipelines()) {
+                    registry.accept(pipeline.getLocation(), new ShaderEntry(pipeline.getLocation(), pipeline, null, 0));
                 }
-
-                ShaderInstance blitShader = accessor.getBlitShader();
-                registry.accept(Identifier.parse(blitShader.getName()), blitShader.getId());
-            }
-        },
-        VANILLA_POST(Component.translatable("inspector.veil.shader.source.vanilla_post")) {
-            @Override
-            public void addShaders(ObjIntConsumer<Identifier> registry) {
-                DebugLevelRendererAccessor levelRendererAccessor = (DebugLevelRendererAccessor) Minecraft.getInstance().levelRenderer;
-                this.addChainPasses(registry, levelRendererAccessor.getEntityEffect());
-                this.addChainPasses(registry, levelRendererAccessor.getTransparencyChain());
-                DebugGameRendererAccessor gameRendererAccessor = (DebugGameRendererAccessor) Minecraft.getInstance().gameRenderer;
-                this.addChainPasses(registry, gameRendererAccessor.getPostEffect());
-            }
-
-            private void addChainPasses(ObjIntConsumer<Identifier> registry, @Nullable PostChain chain) {
-                if (chain == null) {
-                    return;
-                }
-
-                List<PostPass> passes = ((DebugPostChainAccessor) chain).getPasses();
-                for (PostPass pass : passes) {
-                    EffectInstance effect = pass.getEffect();
-                    registry.accept(Identifier.parse(effect.getName()), effect.getId());
+                for (RenderPipeline pipeline : RenderPipelines.optionalPipelines()) {
+                    registry.accept(pipeline.getLocation(), new ShaderEntry(pipeline.getLocation(), pipeline, null, 0));
                 }
             }
         },
         VEIL(Component.translatable("inspector.veil.shader.source.veil")) {
             @Override
-            public void addShaders(ObjIntConsumer<Identifier> registry) {
+            public void addShaders(BiConsumer<Identifier, ShaderEntry> registry) {
                 Map<Identifier, ShaderProgram> shaders = VeilRenderSystem.renderer().getShaderManager().getShaders();
                 for (ShaderProgram shader : shaders.values()) {
-                    registry.accept(shader.getName(), shader.getProgram());
+                    RenderPipeline pipeline;
+                    try {
+                        pipeline = shader.getPipeline();
+                    } catch (Exception e) {
+                        pipeline = null;
+                    }
+                    registry.accept(shader.getName(), new ShaderEntry(shader.getName(), pipeline, shader, 0));
                 }
             }
         },
-        IRIS(Component.translatable("inspector.veil.shader.source.iris"), () -> IrisCompat.INSTANCE != null) {
+        IRIS(Component.translatable("inspector.veil.shader.source.iris"), () -> IrisCompat.INSTANCE != null && VeilRenderSystem.isOpenGl()) {
             @Override
-            public void addShaders(ObjIntConsumer<Identifier> registry) {
-                for (ShaderInstance shader : IrisCompat.INSTANCE.getLoadedShaders()) {
-                    String name = shader.getName().isBlank() ? Integer.toString(shader.getId()) : shader.getName();
-                    registry.accept(Identifier.parse(name), shader.getId());
+            public void addShaders(BiConsumer<Identifier, ShaderEntry> registry) {
+                for (Object2IntMap.Entry<Identifier> entry : IrisCompat.INSTANCE.getLoadedShaders().object2IntEntrySet()) {
+                    registry.accept(entry.getKey(), new ShaderEntry(entry.getKey(), null, null, entry.getIntValue()));
                 }
             }
         },
-        SODIUM(Component.translatable("inspector.veil.shader.source.sodium"), () -> SodiumCompat.INSTANCE != null) {
+        SODIUM(Component.translatable("inspector.veil.shader.source.sodium"), () -> SodiumCompat.INSTANCE != null && VeilRenderSystem.isOpenGl()) {
             @Override
-            public void addShaders(ObjIntConsumer<Identifier> registry) {
+            public void addShaders(BiConsumer<Identifier, ShaderEntry> registry) {
                 for (Object2IntMap.Entry<Identifier> entry : SodiumCompat.INSTANCE.getLoadedShaders().object2IntEntrySet()) {
-                    registry.accept(entry.getKey(), entry.getIntValue());
+                    registry.accept(entry.getKey(), new ShaderEntry(entry.getKey(), null, null, entry.getIntValue()));
                 }
             }
         },
-        OTHER(Component.translatable("inspector.veil.shader.source.unknown")) {
+        OTHER(Component.translatable("inspector.veil.shader.source.unknown"), VeilRenderSystem::isOpenGl) {
             @Override
-            public void addShaders(ObjIntConsumer<Identifier> registry) {
+            public void addShaders(BiConsumer<Identifier, ShaderEntry> registry) {
                 IntSet programs = new IntOpenHashSet();
                 for (int i = 1; i < 10000; i++) {
-                    if (!glIsProgram(i)) {
-                        continue;
+                    if (glIsProgram(i)) {
+                        programs.add(i);
                     }
-
-                    programs.add(i);
                 }
 
                 for (TabSource value : TabSource.values()) {
@@ -843,11 +807,26 @@ public class ShaderInspector extends SingleWindowInspector implements ResourceMa
                         continue;
                     }
 
-                    value.addShaders((name, id) -> programs.remove(id));
+                    value.addShaders((name, entry) -> {
+                        if (entry.glProgram() > 0) {
+                            programs.remove(entry.glProgram());
+                        }
+                    });
+                }
+                // Programs owned by vanilla and Veil pipelines that are already compiled
+                for (RenderPipeline pipeline : RenderPipelines.requiredPipelines()) {
+                    programs.remove(getGlProgram(getCompiledPipeline(pipeline)));
+                }
+                for (ShaderProgram shader : VeilRenderSystem.renderer().getShaderManager().getShaders().values()) {
+                    try {
+                        programs.remove(getGlProgram(getCompiledPipeline(shader.getPipeline())));
+                    } catch (Exception ignored) {
+                    }
                 }
 
                 for (int program : programs) {
-                    registry.accept(Identifier.fromNamespaceAndPath("unknown", Integer.toString(program)), program);
+                    Identifier name = Identifier.fromNamespaceAndPath("unknown", Integer.toString(program));
+                    registry.accept(name, new ShaderEntry(name, null, null, program));
                 }
             }
         };
@@ -864,6 +843,6 @@ public class ShaderInspector extends SingleWindowInspector implements ResourceMa
             this.active = active;
         }
 
-        public abstract void addShaders(ObjIntConsumer<Identifier> registry);
+        public abstract void addShaders(BiConsumer<Identifier, ShaderEntry> registry);
     }
 }

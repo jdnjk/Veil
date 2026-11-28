@@ -3,6 +3,8 @@ package foundry.veil.api.client.render;
 import com.mojang.blaze3d.systems.RenderSystem;
 import foundry.veil.api.client.registry.VeilShaderBufferRegistry;
 import foundry.veil.api.client.render.shader.block.ShaderBlock;
+import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
@@ -14,6 +16,9 @@ import org.joml.Vector3f;
  * @author Ocelot
  */
 public class CameraMatrices {
+
+    private static final Matrix4f RENDER_SYSTEM_PROJECTION = new Matrix4f();
+    private static boolean renderSystemProjectionSet;
 
     private final Matrix4f projectionMatrix;
     private final Matrix4f inverseProjectionMatrix;
@@ -40,6 +45,29 @@ public class CameraMatrices {
         this.farPlane = 0.0F;
     }
 
+    /**
+     * Records the projection matrix that was last uploaded to {@link RenderSystem#setProjectionMatrix}.
+     *
+     * <p>Minecraft 26.3 only keeps the projection matrix as a GPU buffer, so the CPU copy (including view bobbing and
+     * screen effects) has to be reported by whoever sets it.</p>
+     *
+     * @param projection The projection matrix currently used by the render system
+     * @since 26.3
+     */
+    @ApiStatus.Internal
+    public static void setRenderSystemProjection(Matrix4fc projection) {
+        RENDER_SYSTEM_PROJECTION.set(projection);
+        renderSystemProjectionSet = true;
+    }
+
+    /**
+     * @return The last projection reported with {@link #setRenderSystemProjection(Matrix4fc)} or <code>null</code> if none was reported yet
+     * @since 26.3
+     */
+    public static @Nullable Matrix4fc getRenderSystemProjection() {
+        return renderSystemProjectionSet ? RENDER_SYSTEM_PROJECTION : null;
+    }
+
     public static VeilShaderBufferLayout<CameraMatrices> createLayout() {
         return VeilShaderBufferLayout.<CameraMatrices>builder()
                 .mat4("ProjMat", CameraMatrices::getProjectionMatrix)
@@ -55,13 +83,14 @@ public class CameraMatrices {
     }
 
     private void extractPlanes() {
-        if ((this.projectionMatrix.properties() & Matrix4fc.PROPERTY_PERSPECTIVE) != 0) {
-            this.nearPlane = this.projectionMatrix.perspectiveNear();
-            this.farPlane = this.projectionMatrix.perspectiveFar();
-        } else {
-            this.nearPlane = this.inverseProjectionMatrix.transformPosition(0, 0, -1, this.cameraPosition).z();
-            this.farPlane = this.inverseProjectionMatrix.transformPosition(0, 0, 1, this.cameraPosition).z();
-        }
+        float farClip = RenderSystem.getDevice().getDeviceInfo().isZZeroToOne() ? 0.0F : -1.0F;
+        this.nearPlane = this.viewDepth(1.0F);
+        this.farPlane = this.viewDepth(farClip);
+    }
+
+    private float viewDepth(float clipZ) {
+        Matrix4fc inverse = this.inverseProjectionMatrix;
+        return -(inverse.m22() * clipZ + inverse.m32()) / (inverse.m23() * clipZ + inverse.m33());
     }
 
     /**
@@ -80,7 +109,7 @@ public class CameraMatrices {
         }
 
         this.projectionMatrix.set(projection);
-        this.projectionMatrix.invertPerspective(this.inverseProjectionMatrix);
+        this.projectionMatrix.invert(this.inverseProjectionMatrix);
 
         if (VeilLevelPerspectiveRenderer.isRenderingPerspective()) {
             this.cameraBobOffset.set(0);
@@ -90,7 +119,12 @@ public class CameraMatrices {
         }
 
         // This moves the view bobbing from the projection matrix to the view matrix
-        this.viewMatrix.set(modelView).mulLocal(this.inverseProjectionMatrix.mul(RenderSystem.getProjectionMatrix(), new Matrix4f()));
+        Matrix4fc renderSystemProjection = VeilLevelPerspectiveRenderer.isRenderingPerspective() ? null : getRenderSystemProjection();
+        if (renderSystemProjection != null) {
+            this.viewMatrix.set(modelView).mulLocal(this.inverseProjectionMatrix.mul(renderSystemProjection, new Matrix4f()));
+        } else {
+            this.viewMatrix.set(modelView);
+        }
         this.viewMatrix.invert(this.inverseViewMatrix);
         this.inverseViewMatrix.normal(this.inverseViewRotMatrix);
 
@@ -110,7 +144,12 @@ public class CameraMatrices {
             return;
         }
 
-        this.projectionMatrix.set(RenderSystem.getProjectionMatrix());
+        Matrix4fc renderSystemProjection = getRenderSystemProjection();
+        if (renderSystemProjection != null) {
+            this.projectionMatrix.set(renderSystemProjection);
+        } else {
+            this.projectionMatrix.identity();
+        }
         this.projectionMatrix.invertAffine(this.inverseProjectionMatrix);
 
         this.viewMatrix.identity();

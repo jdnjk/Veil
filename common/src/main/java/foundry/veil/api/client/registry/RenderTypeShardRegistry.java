@@ -1,7 +1,5 @@
 package foundry.veil.api.client.registry;
 
-import foundry.veil.api.client.render.rendertype.VeilRenderType;
-import foundry.veil.ext.CompositeStateExtension;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import org.jetbrains.annotations.ApiStatus;
 
@@ -10,16 +8,23 @@ import java.util.function.Predicate;
 
 /**
  * <p>This allows custom render type shards to be registered. This allows custom code to be run for the setup and clear state of any render type.
- * {@link RenderTypeShardRegistry#addGenericShard(Predicate, RenderStateShard...)} also allows arbitrary injection into any render type created.</p>
+ * {@link RenderTypeShardRegistry#addGenericShard(Predicate, Shard...)} also allows arbitrary injection into any render type.</p>
  * <p><strong>This should be called during mod construction/init.</strong></p>
+ *
+ * <p>Minecraft 26.3 removed {@code RenderStateShard} and {@code CompositeRenderType}. Render types are now an immutable
+ * pipeline plus a render setup, so Veil keeps its own list of {@link Shard shards} per render type. The shards of a
+ * render type are resolved lazily the first time they are requested and are run by
+ * {@link #setupRenderState(RenderType)} and {@link #clearRenderState(RenderType)} around draws of that render type.</p>
  *
  * @author Ocelot
  */
 public final class RenderTypeShardRegistry {
 
-    private static final Map<String, List<RenderStateShard>> SHARDS = new HashMap<>();
-    private static final Set<GenericShard> GENERIC_SHARDS = new HashSet<>();
-    private static final Set<RenderType.CompositeRenderType> CREATED_RENDER_TYPES = Collections.newSetFromMap(new WeakHashMap<>());
+    private static final Map<String, List<Shard>> SHARDS = new HashMap<>();
+    private static final Map<RenderType, List<Shard>> SPECIFIC_SHARDS = new WeakHashMap<>();
+    private static final List<GenericShard> GENERIC_SHARDS = new ArrayList<>();
+    private static final Map<RenderType, List<Shard>> RESOLVED = new WeakHashMap<>();
+
     private RenderTypeShardRegistry() {
     }
 
@@ -27,83 +32,170 @@ public final class RenderTypeShardRegistry {
      * Registers a render stage. The specified shards will only be added to the specific render type.
      *
      * @param renderType The render type to add the stage to
-     * @param shards     The shards to add to all matching render types
+     * @param shards     The shards to add to the render type
      */
-    public static synchronized void addShard(RenderType renderType, RenderStateShard... shards) {
+    public static synchronized void addShard(RenderType renderType, Shard... shards) {
         if (shards.length == 0) {
             return;
         }
-        if (!(renderType instanceof RenderType.CompositeRenderType compositeRenderType)) {
-            throw new IllegalArgumentException("RenderType must be CompositeRenderType");
-        }
-        ((CompositeStateExtension) (Object) compositeRenderType.state()).veil$addShards(Arrays.asList(shards));
+        SPECIFIC_SHARDS.computeIfAbsent(renderType, unused -> new ArrayList<>()).addAll(Arrays.asList(shards));
+        RESOLVED.remove(renderType);
     }
 
     /**
-     * Registers a render stage. The specified shards will be added to the specified render type during construction.
+     * Registers a render stage. The specified shards will be added to all render types with the specified name.
      *
      * @param name   The name of the render type to add the stage to
      * @param shards The shards to add to all matching render types
      */
-    public static synchronized void addShard(String name, RenderStateShard... shards) {
+    public static synchronized void addShard(String name, Shard... shards) {
         if (shards.length == 0) {
             throw new IllegalArgumentException("No shards provided");
         }
-        List<RenderStateShard> newShards = Arrays.asList(shards);
-        SHARDS.computeIfAbsent(name, unused -> new ArrayList<>()).addAll(newShards);
-
-        for (RenderType.CompositeRenderType renderType : CREATED_RENDER_TYPES) {
-            if (name.equals(VeilRenderType.getName(renderType))) {
-                ((CompositeStateExtension) (Object) renderType.state()).veil$addShards(newShards);
-            }
-        }
+        SHARDS.computeIfAbsent(name, unused -> new ArrayList<>()).addAll(Arrays.asList(shards));
+        RESOLVED.clear();
     }
 
     /**
-     * Registers a render stage. The specified shards will be added to all render types that match the specified filter during construction.
+     * Registers a render stage. The specified shards will be added to all render types that match the specified filter.
      *
      * @param filter The filter for what render types to add the stage to
      * @param shards The shards to add to all matching render types
      */
-    public static synchronized void addGenericShard(Predicate<RenderType.CompositeRenderType> filter, RenderStateShard... shards) {
+    public static synchronized void addGenericShard(Predicate<RenderType> filter, Shard... shards) {
         if (shards.length == 0) {
             throw new IllegalArgumentException("No shards provided");
         }
         GENERIC_SHARDS.add(new GenericShard(filter, shards));
+        RESOLVED.clear();
+    }
 
-        for (RenderType.CompositeRenderType renderType : CREATED_RENDER_TYPES) {
-            if (filter.test(renderType)) {
-                ((CompositeStateExtension) (Object) renderType.state()).veil$addShards(Arrays.asList(shards));
-            }
-        }
+    /**
+     * Retrieves the name a render type was created with.
+     *
+     * @param renderType The render type to get the name of
+     * @return The name passed into {@link RenderType#create}
+     */
+    public static String getName(RenderType renderType) {
+        // RenderType#toString is "RenderType[" + name + ":" + RenderSetup#toString + "]"
+        String value = renderType.toString();
+        int start = value.startsWith("RenderType[") ? "RenderType[".length() : 0;
+        int end = value.lastIndexOf(":RenderSetup[");
+        return end > start ? value.substring(start, end) : value;
     }
 
     // Implementation
 
-    @SuppressWarnings({"UnreachableCode", "DataFlowIssue"})
+    /**
+     * Retrieves all shards registered for the specified render type.
+     *
+     * @param renderType The render type to get shards for
+     * @return All shards to run for that render type
+     */
     @ApiStatus.Internal
-    public static void inject(RenderType.CompositeRenderType renderType) {
-        List<RenderStateShard> shards = SHARDS.get(VeilRenderType.getName(renderType));
-        if (shards != null) {
-            shards = new ArrayList<>(shards);
+    public static synchronized List<Shard> getShards(RenderType renderType) {
+        List<Shard> resolved = RESOLVED.get(renderType);
+        if (resolved != null) {
+            return resolved;
+        }
+
+        List<Shard> shards = new ArrayList<>();
+        List<Shard> named = SHARDS.get(getName(renderType));
+        if (named != null) {
+            shards.addAll(named);
+        }
+        List<Shard> specific = SPECIFIC_SHARDS.get(renderType);
+        if (specific != null) {
+            shards.addAll(specific);
         }
         for (GenericShard stage : GENERIC_SHARDS) {
             if (stage.filter.test(renderType)) {
-                if (shards == null) {
-                    shards = new ArrayList<>(Arrays.asList(stage.shards));
-                    continue;
-                }
-
                 shards.addAll(Arrays.asList(stage.shards));
             }
         }
 
-        if (shards != null) {
-            ((CompositeStateExtension) (Object) renderType.state()).veil$addShards(shards);
-        }
-        CREATED_RENDER_TYPES.add(renderType);
+        resolved = shards.isEmpty() ? List.of() : List.copyOf(shards);
+        RESOLVED.put(renderType, resolved);
+        return resolved;
     }
 
-    private record GenericShard(Predicate<RenderType.CompositeRenderType> filter, RenderStateShard[] shards) {
+    /**
+     * Runs the setup state of all shards registered for the specified render type.
+     * Must be paired with {@link #clearRenderState(RenderType)}.
+     *
+     * @param renderType The render type about to be drawn
+     */
+    @ApiStatus.Internal
+    public static void setupRenderState(RenderType renderType) {
+        for (Shard shard : getShards(renderType)) {
+            shard.setupRenderState();
+        }
+    }
+
+    /**
+     * Runs the clear state of all shards registered for the specified render type in reverse order.
+     *
+     * @param renderType The render type that was drawn
+     */
+    @ApiStatus.Internal
+    public static void clearRenderState(RenderType renderType) {
+        List<Shard> shards = getShards(renderType);
+        for (int i = shards.size() - 1; i >= 0; i--) {
+            shards.get(i).clearRenderState();
+        }
+    }
+
+    /**
+     * Pre-resolves the shards of the specified render type.
+     *
+     * @param renderType The render type that was created
+     */
+    @ApiStatus.Internal
+    public static void inject(RenderType renderType) {
+        getShards(renderType);
+    }
+
+    /**
+     * Custom code to run before and after a render type draws.
+     *
+     * @since 26.3
+     */
+    public interface Shard {
+
+        /**
+         * Called before the render type is drawn.
+         */
+        void setupRenderState();
+
+        /**
+         * Called after the render type is drawn.
+         */
+        void clearRenderState();
+
+        /**
+         * Creates a shard from two callbacks.
+         *
+         * @param setup The setup callback
+         * @param clear The clear callback
+         * @return A new shard
+         */
+        static Shard of(Runnable setup, Runnable clear) {
+            Objects.requireNonNull(setup, "setup");
+            Objects.requireNonNull(clear, "clear");
+            return new Shard() {
+                @Override
+                public void setupRenderState() {
+                    setup.run();
+                }
+
+                @Override
+                public void clearRenderState() {
+                    clear.run();
+                }
+            };
+        }
+    }
+
+    private record GenericShard(Predicate<RenderType> filter, Shard[] shards) {
     }
 }

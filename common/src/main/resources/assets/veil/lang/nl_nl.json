@@ -1,6 +1,7 @@
 {
   "key.veil.editor": "Schakel Editor",
   "key.categories.veil": "Veil",
+  "key.category.veil.veil": "Veil",
   "veil.deferred.unsupported.title": "Deferred Renderer Niet Ondersteund",
   "veil.deferred.unsupported.sodium_desc": "Deferred ondersteunt Sodium niet",
   "veil.deferred.unsupported.fabulous_desc": "Deferred ondersteunt Fabulous niet",

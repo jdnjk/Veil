@@ -1,5 +1,6 @@
 package foundry.veil.impl.client.render.pipeline;
 
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import foundry.veil.Veil;
 import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.api.client.render.VeilRenderer;
@@ -16,6 +17,8 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.util.profiling.Profiler;
 import net.minecraft.util.profiling.ProfilerFiller;
 import org.jetbrains.annotations.ApiStatus;
+
+import java.util.Objects;
 
 @ApiStatus.Internal
 public final class VeilFirstPersonRenderer {
@@ -34,13 +37,13 @@ public final class VeilFirstPersonRenderer {
         AdvancedFbo mainRenderTarget = AdvancedFbo.getMainFramebuffer();
         int w = mainRenderTarget.getWidth();
         int h = mainRenderTarget.getHeight();
-        int framebufferTexture = mainRenderTarget.getColorTextureAttachment(0).getId();
+        GpuTextureView framebufferTexture = Objects.requireNonNull(mainRenderTarget.getColorTextureView(0), "Main render target has no color texture");
         boolean stencil = mainRenderTarget.hasStencilAttachment();
         // Must match the depth format of the main render target this stands in for, otherwise the depth
         // blit in LightRenderer fails with GL_INVALID_OPERATION
         FramebufferAttachmentDefinition.Format depthFormat = FramebufferAttachmentDefinition.Format.getMainDepthFormat(
                 stencil ? FramebufferAttachmentDefinition.Format.DEPTH32F_STENCIL8 : FramebufferAttachmentDefinition.Format.DEPTH_COMPONENT);
-        if (firstPerson == null || firstPerson.getWidth() != w || firstPerson.getHeight() != h || firstPerson.getDepthAttachment().getFormat() != depthFormat.getInternalFormat()) {
+        if (firstPerson == null || firstPerson.getColorTextureView(0) != framebufferTexture || firstPerson.getWidth() != w || firstPerson.getHeight() != h || firstPerson.getDepthAttachment().getFormat() != depthFormat.getInternalFormat()) {
             free();
             firstPerson = AdvancedFbo.withSize(w, h)
                     .addColorTextureWrapper(framebufferTexture)

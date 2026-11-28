@@ -3,8 +3,12 @@ package foundry.veil.api.client.render.texture;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
-import net.minecraft.util.Util;
-import net.minecraft.client.renderer.texture.TextureManager;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import foundry.veil.api.client.render.VeilRenderSystem;
+import foundry.veil.ext.AbstractTextureExtension;
+import net.minecraft.client.renderer.texture.ReloadableTexture;
+import net.minecraft.client.renderer.texture.TextureContents;
 import net.minecraft.client.resources.metadata.texture.TextureMetadataSection;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.Resource;
@@ -20,89 +24,96 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 
-import static org.lwjgl.opengl.GL11C.GL_RGBA;
-
-public class SimpleArrayTexture extends ArrayTexture implements VeilPreloadedTexture {
+/**
+ * A layered texture loaded from several 2D images of the same size.
+ *
+ * Loads and reloads through the vanilla texture manager.
+ */
+public class SimpleArrayTexture extends ReloadableTexture implements VeilPreloadedTexture, AbstractTextureExtension {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
     protected final Identifier[] locations;
 
-    private CompletableFuture<TextureImage[]> imagesFuture;
-
     public SimpleArrayTexture(Identifier... locations) {
+        super(validate(locations)[0]);
+        this.locations = locations;
+        this.sampler = ArrayTexture.createSampler(false, false);
+    }
+
+    private static Identifier[] validate(Identifier[] locations) {
         if (locations.length == 0) {
             throw new IllegalStateException("SimpleArrayTexture requires at least one location");
         }
-        this.locations = locations;
-        this.imagesFuture = null;
+        return locations;
+    }
+
+    /**
+     * @return The number of layers in this texture
+     */
+    public int getLayers() {
+        return this.locations.length;
     }
 
     @Override
     public CompletableFuture<?> preload(ResourceManager resourceManager, Executor backgroundExecutor) {
-        if (this.imagesFuture == null || this.imagesFuture.isDone()) {
-            this.imagesFuture = CompletableFuture.supplyAsync(() -> TextureImage.load(resourceManager, this.locations), backgroundExecutor);
-        }
-        return this.imagesFuture;
+        return CompletableFuture.supplyAsync(() -> this.loadContents(resourceManager), backgroundExecutor)
+                .thenAcceptAsync(this::apply, VeilRenderSystem.renderThreadExecutor());
     }
 
     @Override
-    public void load(@NotNull ResourceManager resourceManager) throws IOException {
-        TextureImage[] textureImages = this.getTextureImages(resourceManager);
-        NativeImage[] images = new NativeImage[textureImages.length];
+    public @NotNull TextureContents loadContents(@NotNull ResourceManager resourceManager) {
+        TextureImage[] textureImages = TextureImage.load(resourceManager, this.locations);
         try {
-            for (int i = 0; i < textureImages.length; i++) {
-                images[i] = textureImages[i].getImage();
+            for (TextureImage textureImage : textureImages) {
+                textureImage.throwIfError();
             }
+
+            NativeImage first = textureImages[0].getImage();
+            int width = first.getWidth();
+            int height = first.getHeight();
+            NativeImage stacked = new NativeImage(width, height * textureImages.length, false);
+            for (int i = 0; i < textureImages.length; i++) {
+                textureImages[i].getImage().copyRect(stacked, 0, 0, 0, i * height, width, height, false, false);
+            }
+            return new TextureContents(stacked, textureImages[0].getTextureMetadata());
         } catch (IOException e) {
+            LOGGER.error("Failed to load array texture {}", this.resourceId(), e);
+            try (TextureContents missing = TextureContents.createMissing()) {
+                NativeImage image = missing.image();
+                int width = image.getWidth();
+                int height = image.getHeight();
+                NativeImage stacked = new NativeImage(width, height * this.locations.length, false);
+                for (int i = 0; i < this.locations.length; i++) {
+                    image.copyRect(stacked, 0, 0, 0, i * height, width, height, false, false);
+                }
+                return new TextureContents(stacked, null);
+            }
+        } finally {
             for (TextureImage textureImage : textureImages) {
                 textureImage.free();
             }
-            throw e;
-        }
-
-        TextureMetadataSection texturemetadatasection = textureImages[0].getTextureMetadata();
-        boolean blur;
-        boolean clamp;
-        if (texturemetadatasection != null) {
-            blur = texturemetadatasection.isBlur();
-            clamp = texturemetadatasection.isClamp();
-        } else {
-            blur = false;
-            clamp = false;
-        }
-
-        this.setFilter(blur, clamp);
-        if (!RenderSystem.isOnRenderThreadOrInit()) {
-            RenderSystem.recordRenderCall(() -> this.loadImages(images));
-        } else {
-            this.loadImages(images);
-        }
-    }
-
-    private void loadImages(NativeImage[] images) {
-        try {
-            this.init(GL_RGBA, 0, images[0].getWidth(), images[0].getHeight(), images.length);
-            this.upload(images);
-        } finally {
-            for (NativeImage image : images) {
-                image.close();
-            }
         }
     }
 
     @Override
-    public void reset(@NotNull TextureManager textureManager, @NotNull ResourceManager resourceManager, @NotNull Identifier location, @NotNull Executor gameExecutor) {
-        this.preload(resourceManager, Util.backgroundExecutor()).thenRunAsync(() -> textureManager.register(location, this), gameExecutor);
+    protected void setSampler(TextureContents contents) {
+        this.sampler = ArrayTexture.createSampler(contents.blur(), false);
     }
 
-    protected TextureImage[] getTextureImages(ResourceManager resourceManager) {
-        if (this.imagesFuture != null) {
-            TextureImage[] images = this.imagesFuture.join();
-            this.imagesFuture = null;
-            return images;
-        } else {
-            return TextureImage.load(resourceManager, this.locations);
+    @Override
+    protected void doLoad(NativeImage image) {
+        GpuDevice device = RenderSystem.getDevice();
+        this.close();
+        int layerHeight = image.getHeight() / this.locations.length;
+        this.texture = ArrayTexture.createArrayTexture(this.resourceId().toString(), GpuFormat.RGBA8_UNORM, 1, image.getWidth(), layerHeight, this.locations.length);
+        this.textureView = device.createTextureView(this.texture);
+        var encoder = device.createCommandEncoder();
+        var pixels = image.getPixelBytes();
+        int width = image.getWidth();
+        int layerBytes = Math.multiplyExact(Math.multiplyExact(width, layerHeight), GpuFormat.RGBA8_UNORM.blockSize());
+        for (int layer = 0; layer < this.locations.length; layer++) {
+            encoder.writeToTexture(this.texture, pixels.slice(layer * layerBytes, layerBytes), 0, layer, 0, 0, width, layerHeight);
         }
     }
 
@@ -150,7 +161,7 @@ public class SimpleArrayTexture extends ArrayTexture implements VeilPreloadedTex
 
                     TextureMetadataSection metadata = null;
                     try {
-                        metadata = resource.metadata().getSection(TextureMetadataSection.SERIALIZER).orElse(null);
+                        metadata = resource.metadata().getSection(TextureMetadataSection.TYPE).orElse(null);
                     } catch (Exception e) {
                         LOGGER.warn("Failed reading metadata of: {}", location, e);
                     }

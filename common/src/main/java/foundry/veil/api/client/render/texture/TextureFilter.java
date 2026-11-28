@@ -19,6 +19,7 @@ import java.util.OptionalDouble;
 import static org.lwjgl.opengl.GL11C.*;
 import static org.lwjgl.opengl.GL12C.GL_CLAMP_TO_EDGE;
 import static org.lwjgl.opengl.GL13C.GL_CLAMP_TO_BORDER;
+import static org.lwjgl.opengl.GL14C.GL_MIRRORED_REPEAT;
 import static org.lwjgl.opengl.GL44C.GL_MIRROR_CLAMP_TO_EDGE;
 
 /**

@@ -2,13 +2,13 @@ package foundry.veil.api.compat;
 
 import foundry.veil.Veil;
 import foundry.veil.ext.iris.IrisRenderTargetExtension;
-import net.minecraft.client.renderer.ShaderInstance;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Map;
 import java.util.ServiceLoader;
-import java.util.Set;
 
 /**
  * Veil iris compat implementation.
@@ -31,9 +31,15 @@ public interface IrisCompat {
     }
 
     /**
-     * @return All loaded shaders created by Iris
+     * <p>Minecraft 26.3 removed {@code ShaderInstance}, so shaders are now reported the same way as
+     * {@link SodiumCompat#getLoadedShaders()}: a shader name mapped to its native OpenGL program id.</p>
+     *
+     * <p>Iris only runs on the OpenGL backend. Implementations should return an empty map when the program ids
+     * cannot be resolved.</p>
+     *
+     * @return A map of all shader programs loaded by Iris to their OpenGL program id
      */
-    Set<ShaderInstance> getLoadedShaders();
+    Object2IntMap<Identifier> getLoadedShaders();
 
     /**
      * @return A mapping of all iris GBuffers by name

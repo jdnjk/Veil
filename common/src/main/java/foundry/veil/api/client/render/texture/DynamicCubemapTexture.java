@@ -1,60 +1,42 @@
 package foundry.veil.api.client.render.texture;
 
-import com.mojang.renderpearl.backend.opengl.GlStateManager;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
-import foundry.veil.mixin.pipeline.accessor.PipelineNativeImageAccessor;
+import com.mojang.renderpearl.api.GpuFormat;
 import net.minecraft.core.Direction;
-import net.minecraft.server.packs.resources.ResourceManager;
 
-import java.io.IOException;
-
-import static org.lwjgl.opengl.GL11C.*;
-import static org.lwjgl.opengl.GL12C.*;
-import static org.lwjgl.opengl.GL13C.GL_TEXTURE_CUBE_MAP;
+import static org.lwjgl.opengl.GL13C.GL_TEXTURE_CUBE_MAP_NEGATIVE_Z;
 import static org.lwjgl.opengl.GL13C.GL_TEXTURE_CUBE_MAP_POSITIVE_X;
-import static org.lwjgl.opengl.GL14C.GL_TEXTURE_LOD_BIAS;
 
 /**
  * Dynamic implementation of {@link CubemapTexture}. Must call {@link #init(int, int)} before it can be used.
+ *
+ * <p>Since Minecraft 26.3 every face of a cubemap shares a single square size. Uploading an image with a different
+ * size re-creates the whole cubemap, discarding the contents of the other faces.</p>
  *
  * @author Ocelot
  */
 public class DynamicCubemapTexture extends CubemapTexture {
 
-    private final int[] width;
-    private final int[] height;
+    private int size;
 
     public DynamicCubemapTexture() {
-        this.width = new int[6];
-        this.height = new int[6];
-    }
-
-    private void init(int face, int width, int height) {
-        this.width[face] = width;
-        this.height[face] = height;
-        RenderSystem.assertOnRenderThread();
-        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0L);
+        this.size = -1;
     }
 
     /**
-     * Initializes each face to the same size white texture.
+     * Initializes each face to the same size empty texture.
      *
      * @param width  The width of each face
-     * @param height The height of each face
+     * @param height The height of each face. Must be equal to the width
      */
     public void init(int width, int height) {
-        this.bind();
-        this.setFilter(false, false);
-        GlStateManager._texParameter(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAX_LEVEL, 0);
-        GlStateManager._texParameter(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_LOD, 0);
-        GlStateManager._texParameter(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAX_LOD, 0);
-        GlStateManager._texParameter(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_LOD_BIAS, 0.0F);
-
         RenderSystem.assertOnRenderThread();
-        for (int i = 0; i < 6; i++) {
-            this.init(i, width, height);
+        if (width != height) {
+            throw new IllegalArgumentException("Cubemap faces must be square. Was " + width + "x" + height);
         }
+        this.createTexture("Veil Dynamic Cubemap", GpuFormat.RGBA8_UNORM, width, 1);
+        this.size = width;
     }
 
     /**
@@ -64,19 +46,8 @@ public class DynamicCubemapTexture extends CubemapTexture {
      */
     public void upload(NativeImage image) {
         this.init(image.getWidth(), image.getHeight());
-
-        int width = image.getWidth();
-        int height = image.getHeight();
-        RenderSystem.assertOnRenderThread();
-        PipelineNativeImageAccessor accessor = (PipelineNativeImageAccessor) (Object) image;
-        accessor.invokeCheckAllocated();
-        GlStateManager._pixelStore(GL_UNPACK_ROW_LENGTH, 0);
-        GlStateManager._pixelStore(GL_UNPACK_SKIP_ROWS, 0);
-        GlStateManager._pixelStore(GL_UNPACK_SKIP_PIXELS, 0);
-        NativeImage.Format format = image.format();
-        format.setUnpackPixelStoreState();
         for (int i = 0; i < 6; i++) {
-            GlStateManager._texSubImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, 0, 0, width, height, format.glFormat(), GL_UNSIGNED_BYTE, accessor.getPixels());
+            uploadFace(this.getTexture(), i, image, 0, 0, this.size);
         }
     }
 
@@ -93,32 +64,17 @@ public class DynamicCubemapTexture extends CubemapTexture {
     /**
      * Uploads the specified image to the specified face.
      *
-     * @param face  The face to upload to
+     * @param face  The OpenGL face enum to upload to. One of <code>GL_TEXTURE_CUBE_MAP_POSITIVE_X..GL_TEXTURE_CUBE_MAP_NEGATIVE_Z</code>
      * @param image The image to upload
      */
     public void upload(int face, NativeImage image) {
-        if (this.id == -1) {
-            this.init(image.getWidth(), image.getHeight());
-        } else if (this.width[face - GL_TEXTURE_CUBE_MAP_POSITIVE_X] != image.getWidth() || this.height[face - GL_TEXTURE_CUBE_MAP_POSITIVE_X] != image.getHeight()) {
-            this.init(face, image.getWidth(), image.getHeight());
-        } else {
-            this.bind();
-        }
-
-        int width = image.getWidth();
-        int height = image.getHeight();
         RenderSystem.assertOnRenderThread();
-        PipelineNativeImageAccessor accessor = (PipelineNativeImageAccessor) (Object) image;
-        accessor.invokeCheckAllocated();
-        GlStateManager._pixelStore(GL_UNPACK_ROW_LENGTH, 0);
-        GlStateManager._pixelStore(GL_UNPACK_SKIP_ROWS, 0);
-        GlStateManager._pixelStore(GL_UNPACK_SKIP_PIXELS, 0);
-        NativeImage.Format format = image.format();
-        format.setUnpackPixelStoreState();
-        GlStateManager._texSubImage2D(face, 0, 0, 0, width, height, format.glFormat(), GL_UNSIGNED_BYTE, accessor.getPixels());
-    }
-
-    @Override
-    public void load(ResourceManager resourceManager) throws IOException {
+        if (face < GL_TEXTURE_CUBE_MAP_POSITIVE_X || face > GL_TEXTURE_CUBE_MAP_NEGATIVE_Z) {
+            throw new IllegalArgumentException("Invalid cubemap face: " + face);
+        }
+        if (!this.isCreated() || this.size != image.getWidth() || this.size != image.getHeight()) {
+            this.init(image.getWidth(), image.getHeight());
+        }
+        uploadFace(this.getTexture(), face - GL_TEXTURE_CUBE_MAP_POSITIVE_X, image, 0, 0, this.size);
     }
 }

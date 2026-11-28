@@ -1,5 +1,6 @@
 package foundry.veil.impl.client.render.pipeline;
 
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import foundry.veil.Veil;
 import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.api.client.render.framebuffer.AdvancedFbo;
@@ -25,6 +26,7 @@ public final class VeilBloomRenderer {
     private static boolean enabled;
     private static boolean rendered;
     private static AdvancedFbo bloom;
+    private static boolean bound;
 
     public static void tryEnable() {
         boolean wasEnabled = enabled;
@@ -52,8 +54,11 @@ public final class VeilBloomRenderer {
         AdvancedFbo mainRenderTarget = AdvancedFbo.getMainFramebuffer();
         int w = mainRenderTarget.getWidth();
         int h = mainRenderTarget.getHeight();
-        int framebufferTexture = mainRenderTarget.getDepthTextureAttachment().getId();
-        if (bloom == null || bloom.getWidth() != w || bloom.getHeight() != h) {
+        GpuTextureView framebufferTexture = mainRenderTarget.getDepthTextureView();
+        if (framebufferTexture == null) {
+            return;
+        }
+        if (bloom == null || bloom.getWidth() != w || bloom.getHeight() != h || bloom.getDepthTextureView() != framebufferTexture) {
             free();
             bloom = AdvancedFbo.withSize(w, h)
                     .setFormat(FramebufferAttachmentDefinition.Format.RGBA16F)
@@ -66,6 +71,7 @@ public final class VeilBloomRenderer {
         FramebufferStack.push(null);
         VeilRenderSystem.renderer().getFramebufferManager().setFramebuffer(VeilFramebuffers.BLOOM, bloom);
         bloom.bind(true);
+        bound = true;
         rendered = true;
     }
 
@@ -74,10 +80,11 @@ public final class VeilBloomRenderer {
             return;
         }
 
-        if (IrisCompat.INSTANCE != null && IrisCompat.INSTANCE.areShadersLoaded()) {
+        if (!bound) {
             return;
         }
 
+        bound = false;
         FramebufferStack.pop(null);
     }
 

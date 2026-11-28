@@ -40,27 +40,7 @@ public interface SodiumCompat {
     void recompile();
 
     /**
-     * Sets the current shader active buffers. Will recompile/cache shaders as needed.
-     *
-     * @param activeBuffers The new active buffer flags
-     */
-    @ApiStatus.Internal
-    void setActiveBuffers(int activeBuffers);
-
-    /**
      * Marks all chunks in the view dirty.
      */
     void markChunksDirty();
-
-    @ApiStatus.Internal
-    Object getSortedRenderLists();
-
-    @ApiStatus.Internal
-    void setSortedRenderLists(@Nullable Object sortedRenderLists);
-
-    @ApiStatus.Internal
-    Object getTaskLists();
-
-    @ApiStatus.Internal
-    void setTaskList(@Nullable Object taskList);
 }

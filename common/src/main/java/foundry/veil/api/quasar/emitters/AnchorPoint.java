@@ -3,7 +3,7 @@ package foundry.veil.api.quasar.emitters;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.model.geom.ModelPart;
-import net.minecraft.client.renderer.LevelRenderer;
+import foundry.veil.api.client.util.DebugRenderHelper;
 import foundry.veil.api.client.render.CachedBufferSource;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.resources.Identifier;
@@ -66,7 +66,7 @@ public class AnchorPoint {
         stack.translate(transformMatrix.x(), transformMatrix.y(), transformMatrix.z());
         VertexConsumer consumer = source.getBuffer(RenderTypes.lines());
         stack.scale(1 / 16f, 1 / 16f, 1 / 16f);
-        LevelRenderer.renderLineBox(stack, consumer, new AABB(-0.5, -0.5, -0.5, 0.5, 0.5, 0.5), 1, 1, 1, 1);
+        DebugRenderHelper.renderBox(stack, consumer, new AABB(-0.5, -0.5, -0.5, 0.5, 0.5, 0.5), 1, 1, 1, 1);
         stack.popPose();
     }
 }

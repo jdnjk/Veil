@@ -18,7 +18,9 @@ in vec2 size;
 in float maxAngle;
 in float maxDistance;
 in float occluded;
+#ifdef INSCATTERING
 in float inscattering;
+#endif
 
 #ifndef INSCATTERING
 uniform sampler2D AlbedoSampler;

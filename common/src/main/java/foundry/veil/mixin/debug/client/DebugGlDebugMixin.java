@@ -11,8 +11,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(GlDebug.class)
 public class DebugGlDebugMixin {
 
+    // 26.3: printDebugLog is now a private instance method bound via method reference
     @Inject(method = "printDebugLog", at = @At("RETURN"))
-    private static void onGLError(int source, int type, int id, int severity, int length, long messagePointer, long userParam, CallbackInfo ci) {
+    private void onGLError(int source, int type, int id, int severity, int length, long messagePointer, long userParam, CallbackInfo ci) {
         VeilDebugHooks.onGLError(source, type, id, severity, GLDebugMessageCallback.getMessage(length, messagePointer), userParam);
     }
 }

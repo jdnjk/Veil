@@ -36,6 +36,7 @@ import java.util.function.Function;
 public final class VeilRenderType {
 
     private static final Map<RenderType, Identifier> SHADERS = new WeakHashMap<>();
+    private static final Map<RenderType, Integer> PATCH_VERTICES = new WeakHashMap<>();
     private static final Map<RenderType, List<RenderType>> ADDITIONAL_LAYERS = new WeakHashMap<>();
 
     private static final BiFunction<Identifier, Boolean, RenderType> QUASAR_PARTICLE = Util.memoize((texture, additive) ->
@@ -110,6 +111,15 @@ public final class VeilRenderType {
         SHADERS.put(type, id);
     }
 
+    static void registerPatchVertices(RenderType type, int vertices) {
+        PATCH_VERTICES.put(type, vertices);
+    }
+
+    @org.jetbrains.annotations.ApiStatus.Internal
+    public static int getPatchVertices(RenderType type) {
+        return PATCH_VERTICES.getOrDefault(type, 0);
+    }
+
     /** Resolves the current Veil program so render types survive resource reloads. */
     public static @Nullable ShaderProgram getShader(RenderType type) {
         Identifier id = SHADERS.get(type);
@@ -168,14 +178,15 @@ public final class VeilRenderType {
      */
     public enum DepthTest {
         NEVER(CompareOp.NEVER_PASS),
-        LESS(CompareOp.LESS_THAN),
+        LESS(CompareOp.GREATER_THAN),
         EQUAL(CompareOp.EQUAL),
-        LEQUAL(CompareOp.LESS_THAN_OR_EQUAL),
-        GREATER(CompareOp.GREATER_THAN),
+        LEQUAL(CompareOp.GREATER_THAN_OR_EQUAL),
+        GREATER(CompareOp.LESS_THAN),
         NOTEQUAL(CompareOp.NOT_EQUAL),
-        GEQUAL(CompareOp.GREATER_THAN_OR_EQUAL),
+        GEQUAL(CompareOp.LESS_THAN_OR_EQUAL),
         ALWAYS(CompareOp.ALWAYS_PASS);
 
+        // The layer names retain their forward-depth meaning; Minecraft 26.3 stores reversed depth.
         private final CompareOp compareOp;
 
         DepthTest(CompareOp compareOp) {

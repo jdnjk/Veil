@@ -3,20 +3,20 @@ package foundry.veil.api.resource.editor;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.*;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.JsonOps;
+import foundry.imgui.api.ImGuiMC;
+import foundry.imgui.api.ImGuiTextureProvider;
 import foundry.veil.Veil;
 import foundry.veil.api.client.imgui.VeilImGuiUtil;
 import foundry.veil.api.client.render.rendertype.VeilRenderType;
-import foundry.veil.api.client.render.vertex.VertexArray;
 import foundry.veil.api.flare.data.model.FlareShell;
 import foundry.veil.api.flare.model.BakedShell;
 import foundry.veil.api.resource.VeilEditorEnvironment;
 import foundry.veil.api.resource.VeilResourceInfo;
 import foundry.veil.api.resource.VeilResourceManager;
 import foundry.veil.api.resource.type.ShellResource;
+import foundry.veil.impl.client.imgui.ImGuiPreviewRenderer;
 import imgui.ImGui;
 import imgui.ImVec2;
 import imgui.flag.ImGuiCond;
@@ -81,44 +81,29 @@ public class ShellInspector implements ResourceFileEditor<ShellResource> {
                 return;
             }
 
-            int texture = VeilImGuiUtil.renderArea(desiredWidth, desiredHeight, fbo -> {
-
+            ImGuiTextureProvider texture = VeilImGuiUtil.renderArea(desiredWidth, desiredHeight, fbo -> {
                 Quaterniond cameraOrientation = new Quaterniond().rotateX(this.offsetXRot).rotateY(this.offsetYRot);
                 Vector3d cameraPos = cameraOrientation.transformInverse(new Vector3d(0.0, 0.0, this.cameraDistance)).add(0.0, 0.0, 0.0);
 
                 Matrix4f viewMatrix = new Matrix4f().rotate(new Quaternionf(cameraOrientation)).translate((float) -cameraPos.x, (float) -cameraPos.y, (float) -cameraPos.z);
 
                 float aspect = (float) desiredWidth / (float) desiredHeight;
-                Matrix4f projMat = new Matrix4f().perspective((float) Math.toRadians(40.0), aspect, 0.3f, 1000.0f);
-                Matrix4f modelView = new Matrix4f().mul(viewMatrix);
+                Matrix4f projMat = ImGuiPreviewRenderer.perspective((float) Math.toRadians(40.0), aspect, 0.3f, 1000.0f);
 
                 // draw!
                 RenderType renderType = VeilRenderType.get(RENDER_TYPE);
                 if (renderType == null) {
                     return;
                 }
-                Matrix4fStack stack = RenderSystem.getModelViewStack();
 
-                stack.pushMatrix();
-                stack.set(modelView);
-                RenderSystem.applyModelViewMatrix();
-                RenderSystem.backupProjectionMatrix();
-                RenderSystem.setProjectionMatrix(projMat, VertexSorting.ORTHOGRAPHIC_Z);
-
-                this.shell.getVertexArray().bind();
-                this.shell.getVertexArray().drawWithRenderType(renderType);
-                VertexArray.unbind();
-
-                stack.popMatrix();
-                RenderSystem.restoreProjectionMatrix();
-                RenderSystem.applyModelViewMatrix();
+                ImGuiPreviewRenderer.draw(this.shell.getVertexArray(), renderType, viewMatrix, projMat);
             });
 
             if (ImGui.beginChild("3D View", desiredWidth / 2.0F + 2, desiredHeight / 2.0F + 2, false, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoMove)) {
                 if (ImGui.isWindowHovered()) {
                     this.applyCameraChanges();
                 }
-                ImGui.imageWithBg(texture, desiredWidth / 2.0F, desiredHeight / 2.0F, 0, 1, 1, 0, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 0.1F);
+                ImGuiMC.imageWithBg(texture, desiredWidth / 2.0F, desiredHeight / 2.0F, 0, 1, 1, 0, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 0.1F);
             }
             ImGui.endChild();
         }

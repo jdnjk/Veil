@@ -1,7 +1,6 @@
 //Utilities for making Flare shaders or for porting HLSL shaders to GLSL.
 
 #include veil:space_helper
-#veil:buffer veil:camera VeilCamera
 
 uniform mat4 ModelToWorld;
 uniform mat4 IModelToWorld;
@@ -23,13 +22,9 @@ float mad(in float mvalue, in float avalue, in float bvalue) { return mvalue * a
 vec2 mad(in vec2 mvalue, in vec2 avalue, in vec2 bvalue) { return mvalue * avalue + bvalue; }
 vec3 mad(in vec3 mvalue, in vec3 avalue, in vec3 bvalue) { return mvalue * avalue + bvalue; }
 vec4 mad(in vec4 mvalue, in vec4 avalue, in vec4 bvalue) { return mvalue * avalue + bvalue; }
-float depthSampleToWorldDepth(in float depthSample) {
-    float f = depthSample * 2.0 - 1.0;
-    return 2.0 * VeilCamera.NearPlane * VeilCamera.FarPlane / (VeilCamera.FarPlane + VeilCamera.NearPlane - f * (VeilCamera.FarPlane - VeilCamera.NearPlane));
-}
-
 float worldDepthToDepthSample(in float worldDepth) {
-    return 0.5-0.5*(2*VeilCamera.NearPlane*VeilCamera.FarPlane/worldDepth-VeilCamera.FarPlane-VeilCamera.NearPlane)/(VeilCamera.FarPlane-VeilCamera.NearPlane);
+    vec4 clip = VeilCamera.ProjMat * vec4(0.0, 0.0, -worldDepth, 1.0);
+    return veil_deviceDepth(clip.z / clip.w);
 }
 vec4 computeScreenPos(vec4 clip) {
     vec4 screenPos = clip * 0.5;

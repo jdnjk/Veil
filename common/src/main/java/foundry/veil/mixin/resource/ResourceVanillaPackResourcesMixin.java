@@ -4,7 +4,7 @@ import foundry.veil.Veil;
 import foundry.veil.ext.PackResourcesExtension;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.PackType;
-import net.minecraft.server.packs.VanillaPackResources;
+import net.minecraft.server.packs.FixedPathPackResources;
 import net.minecraft.server.packs.resources.IoSupplier;
 import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Final;
@@ -23,7 +23,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-@Mixin(VanillaPackResources.class)
+// 26.3: VanillaPackResources is now a wrapper; the vanilla layers are FixedPathPackResources
+@Mixin(FixedPathPackResources.class)
 public abstract class ResourceVanillaPackResourcesMixin implements PackResourcesExtension {
 
     @Shadow

@@ -2,7 +2,11 @@
 #veil:deprecated Use `#include veil:space_helper` instead
 
 vec3 viewPosFromDepth(float depth, vec2 uv) {
+    #ifdef VEIL_DEPTH_ZERO_TO_ONE
+    float z = depth;
+    #else
     float z = depth * 2.0 - 1.0;
+    #endif
 
     vec4 positionCS = vec4(uv * 2.0 - 1.0, z, 1.0);
     vec4 positionVS = VeilCamera.IProjMat * positionCS;
@@ -32,16 +36,11 @@ vec3 worldToViewSpaceDirection(vec3 viewSpace) {
 }
 
 float depthSampleToWorldDepth(float depthSample) {
-    float f = depthSample * 2.0 - 1.0;
-    return 2.0 * VeilCamera.NearPlane * VeilCamera.FarPlane / (VeilCamera.FarPlane + VeilCamera.NearPlane - f * (VeilCamera.FarPlane - VeilCamera.NearPlane));
+    return -viewPosFromDepth(depthSample, vec2(0.5)).z;
 }
 
 vec3 viewPosFromDepthSample(float depth, vec2 uv) {
-    vec4 positionCS = vec4(uv, depth, 1.0) * 2.0 - 1.0;
-    vec4 positionVS = VeilCamera.IProjMat * positionCS;
-    positionVS /= positionVS.w;
-
-    return positionVS.xyz;
+    return viewPosFromDepth(depth, uv);
 }
 
 vec3 viewDirFromUv(vec2 uv) {

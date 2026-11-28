@@ -42,9 +42,17 @@ public record VeilUniformSource(List<UniformDef> uniforms, @Nullable String vert
     private static final Pattern HEADER = Pattern.compile("\\A(?:\\s|//[^\\r\\n]*|/\\*[\\s\\S]*?\\*/|#(?:version|extension)\\b[^\\n]*\\n)*");
 
     public static VeilUniformSource process(@Nullable String vertex, @Nullable String fragment) {
+        var stages = new LinkedHashMap<Integer, String>();
+        if (vertex != null) stages.put(0, vertex);
+        if (fragment != null) stages.put(1, fragment);
+        var uniforms = processStages(stages);
+        return new VeilUniformSource(uniforms.uniforms, stages.get(0), stages.get(1));
+    }
+
+    /** Rewrites the supplied stages in place using one shared std140 layout. */
+    public static VeilUniformSource processStages(Map<Integer, String> stages) {
         Map<String, UniformDef> found = new LinkedHashMap<>();
-        String vert = extract(vertex, found);
-        String frag = extract(fragment, found);
+        stages.replaceAll((type, source) -> extract(source, found));
         List<UniformDef> ordered = new ArrayList<>(found.size());
         int offset = 0;
         for (UniformDef uniform : found.values()) {
@@ -57,7 +65,8 @@ public record VeilUniformSource(List<UniformDef> uniforms, @Nullable String vert
             }
         }
         String block = buildBlock(ordered);
-        return new VeilUniformSource(List.copyOf(ordered), inject(vert, block), inject(frag, block));
+        stages.replaceAll((type, source) -> inject(source, block));
+        return new VeilUniformSource(List.copyOf(ordered), null, null);
     }
 
     private static @Nullable String extract(@Nullable String source, Map<String, UniformDef> uniforms) {

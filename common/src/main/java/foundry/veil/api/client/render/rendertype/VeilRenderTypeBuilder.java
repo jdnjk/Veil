@@ -53,6 +53,7 @@ public final class VeilRenderTypeBuilder {
     private VeilRenderType.Transparency transparency = VeilRenderType.Transparency.NONE;
     private VeilRenderType.Outline outline = VeilRenderType.Outline.NONE;
     private boolean lightmap;
+    private int patchVertices;
     private boolean overlay;
     private LayeringTransform layering = LayeringTransform.NO_LAYERING;
     private TextureTransform texturing = TextureTransform.DEFAULT_TEXTURING;
@@ -179,6 +180,13 @@ public final class VeilRenderTypeBuilder {
         return this;
     }
 
+    /** Sets the patch control-point count for a Veil tessellation shader. */
+    public VeilRenderTypeBuilder patches(int vertices) {
+        if (vertices <= 0) throw new IllegalArgumentException("Expected a positive patch vertex count");
+        this.patchVertices = vertices;
+        return this;
+    }
+
     /**
      * Assembles the pipeline and creates the render type.
      *
@@ -186,6 +194,7 @@ public final class VeilRenderTypeBuilder {
      * @throws IllegalStateException If no shader or base pipeline was provided
      */
     public RenderType create() {
+        if (this.patchVertices != 0 && this.veilShader == null) throw new IllegalStateException("Patch draws require a Veil tessellation shader");
         RenderPipeline.Builder pipeline = this.basePipeline != null
                 ? RenderPipeline.builder(MeshRenderTypeDraw.copyState(this.basePipeline)).withLocation(this.name)
                 : this.createPipelineBuilder();
@@ -219,6 +228,7 @@ public final class VeilRenderTypeBuilder {
         });
         RenderType type = RenderType.create(this.name, setup.createRenderSetup());
         if (this.veilShader != null) VeilRenderType.registerShader(type, this.veilShader);
+        if (this.patchVertices != 0) VeilRenderType.registerPatchVertices(type, this.patchVertices);
         return type;
     }
 

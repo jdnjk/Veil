@@ -2,6 +2,8 @@ package foundry.veil.api.client.render.light.renderer;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
 import foundry.veil.Veil;
@@ -39,11 +41,14 @@ public abstract class InstancedLightRenderer<T extends LightData & InstancedLigh
     protected int maxLights;
 
     private final List<LightHandle> lights;
-    private final List<LightHandle> visibleLights;
+    private final List<LightHandle> culledLights;
+    private List<LightHandle> visibleLights;
     private final List<LightHandle> lastVisibleLights;
     private final VertexArray vertexArray;
     private final VertexFormat instanceFormat;
     private ByteBuffer instances;
+    private @Nullable GpuBuffer instanceBuffer;
+    private @Nullable GpuBufferSlice instanceSlice;
 
     private boolean freed;
 
@@ -57,7 +62,8 @@ public abstract class InstancedLightRenderer<T extends LightData & InstancedLigh
         this.instanceFormat = instanceFormat;
         this.lightSize = instanceFormat.getVertexSize();
         this.lights = new ArrayList<>();
-        this.visibleLights = new ArrayList<>();
+        this.culledLights = new ArrayList<>();
+        this.visibleLights = this.culledLights;
         this.lastVisibleLights = new ArrayList<>();
         this.vertexArray = VertexArray.create();
         try (var storage = new ByteBufferBuilder(256)) {
@@ -103,15 +109,37 @@ public abstract class InstancedLightRenderer<T extends LightData & InstancedLigh
 
     @Override
     public void prepareLights(LightRenderer lightRenderer, CullFrustum frustum) {
+        this.visibleLights = this.culledLights;
         this.visibleLights.clear();
         for (LightHandle light : this.lights) {
             if (light.data.isVisible(frustum)) {
                 this.visibleLights.add(light);
             }
         }
+        if (!this.visibleLights.isEmpty()) this.updateInstancedData();
     }
 
-    private void updateInstancedData() {
+    protected final void useAllLights() {
+        this.visibleLights = this.lights;
+    }
+
+    protected final VertexArray mesh() {
+        return this.vertexArray;
+    }
+
+    protected final boolean hasVisibleGuides() {
+        return Veil.IMGUIMC && VeilRenderSystem.renderer().getEditorManager().isVisible(i -> i instanceof LightInspector);
+    }
+
+    protected int instanceUsage() {
+        return 0;
+    }
+
+    protected void drawInstances(RenderType type, int count) {
+        this.vertexArray.drawInstancedWithRenderType(type, count);
+    }
+
+    protected final GpuBufferSlice updateInstancedData() {
         int count = this.visibleLights.size();
         boolean reordered = !this.lastVisibleLights.equals(this.visibleLights);
         if (count > this.maxLights) {
@@ -131,11 +159,23 @@ public abstract class InstancedLightRenderer<T extends LightData & InstancedLigh
             }
         }
         if (dirty) {
-            this.vertexArray.uploadVertexBuffer(VertexArray.INSTANCE_BUFFER, this.instanceFormat,
-                    this.instances.slice(0, count * this.lightSize), VertexArray.DrawUsage.STREAM);
+            var device = RenderSystem.getDevice();
+            int capacity = this.instances.capacity();
+            if (this.instanceBuffer == null || this.instanceBuffer.size() < capacity) {
+                var buffer = device.createBuffer(() -> "Veil light instances",
+                        GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST | this.instanceUsage(), capacity);
+                if (this.instanceBuffer != null) this.instanceBuffer.close();
+                this.instanceBuffer = buffer;
+            }
+            this.instanceSlice = this.instanceBuffer.slice(0, count * this.lightSize);
+            device.createCommandEncoder().writeToBuffer(this.instanceSlice, this.instances.slice(0, count * this.lightSize));
+            this.vertexArray.setVertexBuffer(VertexArray.INSTANCE_BUFFER, this.instanceFormat, this.instanceSlice);
+        }
+        if (reordered) {
             this.lastVisibleLights.clear();
             this.lastVisibleLights.addAll(this.visibleLights);
         }
+        return this.instanceSlice;
     }
 
     @Override
@@ -143,9 +183,8 @@ public abstract class InstancedLightRenderer<T extends LightData & InstancedLigh
         if (this.visibleLights.isEmpty()) return;
         RenderType type = this.getRenderType(this.visibleLights);
         if (type == null) return;
-        this.updateInstancedData();
-        this.vertexArray.drawInstancedWithRenderType(type, this.visibleLights.size());
-        if (Veil.IMGUIMC && VeilRenderSystem.renderer().getEditorManager().isVisible(i -> i instanceof LightInspector)) this.renderGuides();
+        this.drawInstances(type, this.visibleLights.size());
+        if (this.hasVisibleGuides()) this.renderGuides();
     }
 
     private void renderGuides() {
@@ -173,8 +212,7 @@ public abstract class InstancedLightRenderer<T extends LightData & InstancedLigh
         if (this.visibleLights.isEmpty()) return;
         RenderType type = this.getInscatteringRenderType(this.visibleLights);
         if (type == null) return;
-        this.updateInstancedData();
-        this.vertexArray.drawInstancedWithRenderType(type, this.visibleLights.size());
+        this.drawInstances(type, this.visibleLights.size());
     }
 
     @Override
@@ -191,6 +229,7 @@ public abstract class InstancedLightRenderer<T extends LightData & InstancedLigh
     public void free() {
         if (this.freed) return;
         this.vertexArray.free();
+        if (this.instanceBuffer != null) this.instanceBuffer.close();
         MemoryUtil.memFree(this.instances);
         this.freed = true;
     }

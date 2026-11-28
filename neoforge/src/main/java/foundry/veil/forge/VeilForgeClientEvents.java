@@ -1,5 +1,6 @@
 package foundry.veil.forge;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.FloatArgumentType;
@@ -40,7 +41,7 @@ import org.jetbrains.annotations.ApiStatus;
 
 import java.util.Locale;
 
-import static org.lwjgl.glfw.GLFW.GLFW_PRESS;
+import static com.mojang.blaze3d.platform.InputConstants.PRESS;
 
 @ApiStatus.Internal
 @EventBusSubscriber(modid = Veil.MODID, value = Dist.CLIENT)
@@ -54,14 +55,14 @@ public class VeilForgeClientEvents {
 
     @SubscribeEvent
     public static void keyPressed(InputEvent.Key event) {
-        if (Veil.IMGUIMC && event.getAction() == GLFW_PRESS && VeilImGuiCompat.EDITOR_KEY.matches(event.getKey(), event.getScanCode())) {
+        if (Veil.IMGUIMC && event.getAction() == PRESS && VeilImGuiCompat.EDITOR_KEY.matches(event.getKeyEvent())) {
             VeilRenderSystem.renderer().getEditorManager().toggle();
         }
     }
 
     @SubscribeEvent
     public static void mousePressed(InputEvent.MouseButton.Pre event) {
-        if (Veil.IMGUIMC && event.getAction() == GLFW_PRESS && VeilImGuiCompat.EDITOR_KEY.matchesMouse(event.getButton())) {
+        if (Veil.IMGUIMC && event.getAction() == PRESS && VeilImGuiCompat.EDITOR_KEY.matches(InputConstants.Type.MOUSE.getOrCreate(event.getButton()))) {
             VeilRenderSystem.renderer().getEditorManager().toggle();
         }
     }

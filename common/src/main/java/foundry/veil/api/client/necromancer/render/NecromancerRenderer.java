@@ -1,11 +1,25 @@
 package foundry.veil.api.client.necromancer.render;
 
 import foundry.veil.api.client.necromancer.Skeleton;
-import net.minecraft.client.renderer.MultiBufferSource;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import org.joml.Matrix4fc;
 
-public interface NecromancerRenderer extends MultiBufferSource {
+/**
+ * Draws necromancer skins and arbitrary geometry.
+ *
+ * <p>Minecraft 26.3 removed {@code MultiBufferSource}. Geometry written into {@link #getBuffer(RenderType)} is buffered
+ * and drawn together with the skins when the renderer is flushed.</p>
+ */
+public interface NecromancerRenderer {
+
+    /**
+     * Retrieves a buffer to draw arbitrary geometry into with the specified render type.
+     *
+     * @param renderType The render type to draw with
+     * @return A vertex consumer for that render type
+     */
+    VertexConsumer getBuffer(RenderType renderType);
 
     void setUv1(int u, int v);
 

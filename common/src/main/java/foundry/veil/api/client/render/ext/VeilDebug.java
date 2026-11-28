@@ -115,6 +115,12 @@ public enum VeilDebug {
      */
     public static VeilDebug get() {
         if (debug == null) {
+            if (!foundry.veil.api.client.render.VeilRenderSystem.isOpenGl()) {
+                // Raw GL debug calls are invalid without a GL context (e.g. the Vulkan backend)
+                debug = DISABLED;
+                Veil.LOGGER.info("GL Debug unavailable on non-OpenGL backend");
+                return debug;
+            }
             GLCapabilities caps = GL.getCapabilities();
             if (caps.OpenGL43 || caps.GL_KHR_debug) {
                 debug = ENABLED;

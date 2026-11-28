@@ -70,7 +70,7 @@ public interface VeilResource<T extends VeilResource<?>> {
                 } catch (IOException e) {
                     throw new CompletionException(e);
                 }
-            }, task -> Minecraft.getInstance().tell(() -> Util.ioPool().execute(task))).thenRunAsync(() -> {
+            }, task -> Minecraft.getInstance().execute(() -> Util.ioPool().execute(task))).thenRunAsync(() -> {
                 try {
                     this.hotReload(resourceManager);
                 } catch (IOException e) {

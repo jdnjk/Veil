@@ -1,12 +1,14 @@
 package foundry.veil.api.client.render.texture;
 
-import com.mojang.renderpearl.backend.opengl.GlStateManager;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
-import foundry.veil.mixin.pipeline.accessor.PipelineNativeImageAccessor;
-import net.minecraft.util.Util;
-import net.minecraft.client.renderer.texture.TextureManager;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import foundry.veil.api.client.render.VeilRenderSystem;
+import foundry.veil.ext.AbstractTextureExtension;
+import net.minecraft.client.renderer.texture.ReloadableTexture;
+import net.minecraft.client.renderer.texture.TextureContents;
 import net.minecraft.client.resources.metadata.texture.TextureMetadataSection;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
@@ -19,130 +21,93 @@ import javax.annotation.Nullable;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 
-import static org.lwjgl.opengl.GL12C.*;
 import static org.lwjgl.opengl.GL13C.GL_TEXTURE_CUBE_MAP;
-import static org.lwjgl.opengl.GL14C.GL_TEXTURE_LOD_BIAS;
 
 /**
- * A cubemap texture type that loads from 2D textures.
+ * A cubemap texture type that loads from a single 2D texture laid out as a horizontal cross (4x3 tiles).
+ *
+ * <p>Since Minecraft 26.3 this is a {@link ReloadableTexture} so the vanilla texture manager can load and reload it.
+ * See {@link CubemapTexture} for the face layout.</p>
  *
  * @since 3.1.0
  */
-public class SimpleCubemapTexture extends CubemapTexture implements VeilPreloadedTexture {
+public class SimpleCubemapTexture extends ReloadableTexture implements VeilPreloadedTexture, AbstractTextureExtension {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
     protected final Identifier location;
-    private CompletableFuture<TextureImage> imageFuture;
 
     public SimpleCubemapTexture(Identifier location) {
+        super(location);
         this.location = location;
-        this.imageFuture = null;
+        this.sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
     }
 
     @Override
     public CompletableFuture<?> preload(ResourceManager resourceManager, Executor backgroundExecutor) {
-        if (this.imageFuture == null || this.imageFuture.isDone()) {
-            this.imageFuture = CompletableFuture.supplyAsync(() -> TextureImage.load(resourceManager, this.location), backgroundExecutor);
-        }
-        return this.imageFuture;
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return this.loadContents(resourceManager);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }, backgroundExecutor).exceptionally(e -> {
+            LOGGER.error("Failed to load cubemap texture {}", this.location, e);
+            return TextureContents.createMissing();
+        }).thenAcceptAsync(this::apply, VeilRenderSystem.renderThreadExecutor());
     }
 
     @Override
-    public void load(@NotNull ResourceManager resourceManager) throws IOException {
-        TextureImage textureImages = this.getTextureImage(resourceManager);
-        try (NativeImage image = textureImages.getImage()) {
-            int width = image.getWidth();
-            int height = image.getHeight();
-            if (height != width * 3 / 4) {
-                throw new IOException("Expected cubemap image to be " + width + "x" + (width * 3 / 4) + ". Was " + width + "x" + height);
-            }
-
-            TextureMetadataSection texturemetadatasection = textureImages.getTextureMetadata();
-            boolean blur;
-            boolean clamp;
-            if (texturemetadatasection != null) {
-                blur = texturemetadatasection.isBlur();
-                clamp = texturemetadatasection.isClamp();
-            } else {
-                blur = false;
-                clamp = false;
-            }
-
-            this.setFilter(blur, clamp);
-            if (!RenderSystem.isOnRenderThreadOrInit()) {
-                RenderSystem.recordRenderCall(() -> this.loadImages(image));
-            } else {
-                this.loadImages(image);
-            }
+    public @NotNull TextureContents loadContents(@NotNull ResourceManager resourceManager) throws IOException {
+        TextureImage textureImage = TextureImage.load(resourceManager, this.location);
+        NativeImage image = textureImage.getImage();
+        int width = image.getWidth();
+        int height = image.getHeight();
+        if (height != width * 3 / 4) {
+            textureImage.close();
+            throw new IOException("Expected cubemap image to be " + width + "x" + (width * 3 / 4) + ". Was " + width + "x" + height);
         }
-    }
-
-    private void loadImages(NativeImage image) {
-        try (image) {
-            this.bind();
-            GlStateManager._texParameter(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAX_LEVEL, 0);
-            GlStateManager._texParameter(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_LOD, 0);
-            GlStateManager._texParameter(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAX_LOD, 0);
-            GlStateManager._texParameter(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_LOD_BIAS, 0.0F);
-
-            int tileSize = image.getWidth() / 4;
-            PipelineNativeImageAccessor accessor = (PipelineNativeImageAccessor) (Object) image;
-            accessor.invokeCheckAllocated();
-            NativeImage.Format format = image.format();
-            format.setUnpackPixelStoreState();
-            long pixels = accessor.getPixels();
-
-            GlStateManager._pixelStore(GL_UNPACK_ROW_LENGTH, image.getWidth());
-
-            // Top
-            GlStateManager._pixelStore(GL_UNPACK_SKIP_PIXELS, tileSize);
-            GlStateManager._pixelStore(GL_UNPACK_SKIP_ROWS, 0);
-            glTexImage2D(getGlFace(Direction.UP), 0, GL_RGBA8, tileSize, tileSize, 0, format.glFormat(), GL_UNSIGNED_BYTE, pixels);
-
-            // Left
-            GlStateManager._pixelStore(GL_UNPACK_SKIP_PIXELS, 0);
-            GlStateManager._pixelStore(GL_UNPACK_SKIP_ROWS, tileSize);
-            glTexImage2D(getGlFace(Direction.WEST), 0, GL_RGBA8, tileSize, tileSize, 0, format.glFormat(), GL_UNSIGNED_BYTE, pixels);
-
-            // Front
-            GlStateManager._pixelStore(GL_UNPACK_SKIP_PIXELS, tileSize);
-            GlStateManager._pixelStore(GL_UNPACK_SKIP_ROWS, tileSize);
-            glTexImage2D(getGlFace(Direction.SOUTH), 0, GL_RGBA8, tileSize, tileSize, 0, format.glFormat(), GL_UNSIGNED_BYTE, pixels);
-
-            // Right
-            GlStateManager._pixelStore(GL_UNPACK_SKIP_PIXELS, tileSize * 2);
-            GlStateManager._pixelStore(GL_UNPACK_SKIP_ROWS, tileSize);
-            glTexImage2D(getGlFace(Direction.EAST), 0, GL_RGBA8, tileSize, tileSize, 0, format.glFormat(), GL_UNSIGNED_BYTE, pixels);
-
-            // Back
-            GlStateManager._pixelStore(GL_UNPACK_SKIP_PIXELS, tileSize * 3);
-            GlStateManager._pixelStore(GL_UNPACK_SKIP_ROWS, tileSize);
-            glTexImage2D(getGlFace(Direction.NORTH), 0, GL_RGBA8, tileSize, tileSize, 0, format.glFormat(), GL_UNSIGNED_BYTE, pixels);
-
-            // Down
-            GlStateManager._pixelStore(GL_UNPACK_SKIP_PIXELS, tileSize);
-            GlStateManager._pixelStore(GL_UNPACK_SKIP_ROWS, tileSize * 2);
-            glTexImage2D(getGlFace(Direction.DOWN), 0, GL_RGBA8, tileSize, tileSize, 0, format.glFormat(), GL_UNSIGNED_BYTE, pixels);
-        }
+        return new TextureContents(image, textureImage.getTextureMetadata());
     }
 
     @Override
-    public void reset(@NotNull TextureManager textureManager, @NotNull ResourceManager resourceManager, @NotNull Identifier location, @NotNull Executor gameExecutor) {
-        this.preload(resourceManager, Util.backgroundExecutor()).thenRunAsync(() -> textureManager.register(location, this), gameExecutor);
+    protected void setSampler(TextureContents contents) {
+        this.sampler = RenderSystem.getSamplerCache().getClampToEdge(contents.blur() ? FilterMode.LINEAR : FilterMode.NEAREST);
     }
 
-    protected TextureImage getTextureImage(ResourceManager resourceManager) {
-        if (this.imageFuture != null) {
-            TextureImage image = this.imageFuture.join();
-            this.imageFuture = null;
-            return image;
-        } else {
-            return TextureImage.load(resourceManager, this.location);
+    @Override
+    protected void doLoad(NativeImage image) {
+        this.close();
+        if (image.getHeight() != image.getWidth() * 3 / 4) {
+            // Missing texture fallback: use the whole image on every face
+            int size = Math.min(image.getWidth(), image.getHeight());
+            this.texture = CubemapTexture.createCubemap(this.location.toString(), GpuFormat.RGBA8_UNORM, size, 1);
+            this.textureView = RenderSystem.getDevice().createTextureView(this.texture);
+            for (int i = 0; i < 6; i++) {
+                CubemapTexture.uploadFace(this.texture, i, image, 0, 0, size);
+            }
+            return;
         }
+
+        int tileSize = image.getWidth() / 4;
+        this.texture = CubemapTexture.createCubemap(this.location.toString(), GpuFormat.RGBA8_UNORM, tileSize, 1);
+        this.textureView = RenderSystem.getDevice().createTextureView(this.texture);
+
+        CubemapTexture.uploadFace(this.texture, CubemapTexture.getLayer(Direction.UP), image, tileSize, 0, tileSize);
+        CubemapTexture.uploadFace(this.texture, CubemapTexture.getLayer(Direction.WEST), image, 0, tileSize, tileSize);
+        CubemapTexture.uploadFace(this.texture, CubemapTexture.getLayer(Direction.SOUTH), image, tileSize, tileSize, tileSize);
+        CubemapTexture.uploadFace(this.texture, CubemapTexture.getLayer(Direction.EAST), image, tileSize * 2, tileSize, tileSize);
+        CubemapTexture.uploadFace(this.texture, CubemapTexture.getLayer(Direction.NORTH), image, tileSize * 3, tileSize, tileSize);
+        CubemapTexture.uploadFace(this.texture, CubemapTexture.getLayer(Direction.DOWN), image, tileSize, tileSize * 2, tileSize);
+    }
+
+    @Override
+    public int getTextureTarget() {
+        return GL_TEXTURE_CUBE_MAP;
     }
 
     protected static class TextureImage implements Closeable {
@@ -177,9 +142,9 @@ public class SimpleCubemapTexture extends CubemapTexture implements VeilPreloade
                 TextureMetadataSection texturemetadatasection = null;
 
                 try {
-                    texturemetadatasection = resource.metadata().getSection(TextureMetadataSection.SERIALIZER).orElse(null);
-                } catch (RuntimeException runtimeexception) {
-                    LOGGER.warn("Failed reading metadata of: {}", location, runtimeexception);
+                    texturemetadatasection = resource.metadata().getSection(TextureMetadataSection.TYPE).orElse(null);
+                } catch (RuntimeException | IOException e) {
+                    LOGGER.warn("Failed reading metadata of: {}", location, e);
                 }
 
                 return new TextureImage(texturemetadatasection, nativeimage);

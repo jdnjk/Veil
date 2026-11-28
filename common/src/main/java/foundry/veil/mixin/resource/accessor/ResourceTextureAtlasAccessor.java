@@ -7,6 +7,7 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 @Mixin(TextureAtlas.class)
 public interface ResourceTextureAtlasAccessor {
 
-    @Accessor
+    // 26.3: renamed from mipLevel
+    @Accessor("maxMipLevel")
     int getMipLevel();
 }

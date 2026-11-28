@@ -1,95 +1,159 @@
 package foundry.veil.api.client.render.texture;
 
-import com.mojang.renderpearl.backend.opengl.GlStateManager;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
-import foundry.veil.api.client.render.VeilRenderSystem;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.textures.AddressMode;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import foundry.veil.api.client.render.framebuffer.FramebufferAttachmentDefinition;
 import foundry.veil.ext.AbstractTextureExtension;
-import foundry.veil.mixin.pipeline.accessor.PipelineNativeImageAccessor;
 import net.minecraft.client.renderer.texture.AbstractTexture;
+import org.jetbrains.annotations.Nullable;
 
-import static org.lwjgl.opengl.ARBDirectStateAccess.glTextureParameteri;
-import static org.lwjgl.opengl.GL11C.*;
-import static org.lwjgl.opengl.GL12C.*;
-import static org.lwjgl.opengl.GL14C.GL_TEXTURE_LOD_BIAS;
-import static org.lwjgl.opengl.GL30C.GL_TEXTURE_2D_ARRAY;
+import static org.lwjgl.opengl.GL11C.GL_RGBA;
+import static org.lwjgl.opengl.GL11C.GL_RGBA8;
 
+/** A native 2D array texture sampled with {@code sampler2DArray}. */
 public abstract class ArrayTexture extends AbstractTexture implements AbstractTextureExtension {
+
+    /** RenderPearl extension flag distinguishing 2D arrays from 2D textures even with one layer. */
+    public static final int ARRAY_USAGE = 1 << 17;
+    private static final @GpuTexture.Usage int USAGE = GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING | ARRAY_USAGE;
 
     private int width;
     private int height;
+    private int layers;
 
-    protected void init(int format, int mipmapLevel, int width, int height, int depth) {
+    protected ArrayTexture() {
+        this.sampler = createSampler(false, false);
+    }
+
+    /**
+     * Creates a native 2D array texture with the given mip and layer counts.
+     *
+     * @param label     The debug label of the texture
+     * @param format    The format of the texture
+     * @param mipLevels The number of mip levels to allocate
+     * @param width     The width of each layer
+     * @param height    The height of each layer
+     * @param layers    The number of layers
+     * @return A new texture owned by the caller
+     * @since 26.3
+     */
+    public static GpuTexture createArrayTexture(@Nullable String label, GpuFormat format, int mipLevels, int width, int height, int layers) {
         RenderSystem.assertOnRenderThread();
-        this.bind();
-        if (mipmapLevel >= 0) {
-            GlStateManager._texParameter(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_LEVEL, mipmapLevel);
-            GlStateManager._texParameter(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_LOD, 0);
-            GlStateManager._texParameter(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_LOD, mipmapLevel);
-            GlStateManager._texParameter(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_LOD_BIAS, 0.0F);
-        }
+        return RenderSystem.getDevice().createTexture(label, USAGE, format, width, height, layers, mipLevels);
+    }
 
+    /**
+     * Creates the sampler used for array textures.
+     *
+     * @param blur   Whether to use linear filtering
+     * @param mipmap Whether to use mipmaps
+     * @return A cached sampler
+     * @since 26.3
+     */
+    public static GpuSampler createSampler(boolean blur, boolean mipmap) {
+        FilterMode filter = blur ? FilterMode.LINEAR : FilterMode.NEAREST;
+        return RenderSystem.getSamplerCache().getSampler(AddressMode.REPEAT, AddressMode.REPEAT, filter, filter, mipmap);
+    }
+
+    /**
+     * Allocates the texture storage.
+     *
+     * @param format      The format of the texture
+     * @param mipmapLevel The maximum mipmap level, or a negative value for no mipmaps
+     * @param width       The width of each layer
+     * @param height      The height of each layer
+     * @param layers      The number of layers
+     * @since 26.3
+     */
+    protected void init(GpuFormat format, int mipmapLevel, int width, int height, int layers) {
+        RenderSystem.assertOnRenderThread();
+        this.releaseTextures();
         this.width = width;
         this.height = height;
-        for (int i = 0; i <= mipmapLevel; i++) {
-            glTexImage3D(GL_TEXTURE_2D_ARRAY, i, format, width >> i, height >> i, depth, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0L);
-        }
+        this.layers = layers;
+        this.texture = createArrayTexture("Veil Array Texture", format, Math.max(0, mipmapLevel) + 1, width, height, layers);
+        this.textureView = RenderSystem.getDevice().createTextureView(this.texture);
     }
 
+    /**
+     * Allocates the texture storage.
+     *
+     * @param format      The OpenGL internal format
+     * @param mipmapLevel The maximum mipmap level, or a negative value for no mipmaps
+     * @param width       The width of each layer
+     * @param height      The height of each layer
+     * @param depth       The number of layers
+     * @deprecated Use {@link #init(GpuFormat, int, int, int, int)}
+     */
+    @Deprecated
+    protected void init(int format, int mipmapLevel, int width, int height, int depth) {
+        GpuFormat gpuFormat = format == GL_RGBA || format == GL_RGBA8 ? GpuFormat.RGBA8_UNORM : FramebufferAttachmentDefinition.Format.fromInternalFormat(format, false).getGpuFormat();
+        this.init(gpuFormat, mipmapLevel, width, height, depth);
+    }
+
+    /**
+     * Uploads the specified images into sequential layers, starting at layer 0.
+     *
+     * @param images The images to upload
+     */
     protected void upload(NativeImage... images) {
-        this.bind();
         for (int i = 0; i < images.length; i++) {
-            NativeImage image = images[i];
-            if (image.getWidth() != this.width || image.getHeight() != this.height) {
-                throw new IllegalArgumentException("Image dimensions don't match");
-            }
-            glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, i, image.getWidth(), image.getHeight(), 1, image.format().glFormat(), GL_UNSIGNED_BYTE, ((PipelineNativeImageAccessor) (Object) image).getPixels());
+            this.upload(i, images[i]);
         }
     }
 
-    @Override
+    /**
+     * Uploads the specified image into a single layer.
+     *
+     * @param layer The layer to upload into
+     * @param image The image to upload
+     * @since 26.3
+     */
+    public void upload(int layer, NativeImage image) {
+        RenderSystem.assertOnRenderThread();
+        if (image.getWidth() != this.width || image.getHeight() != this.height) {
+            throw new IllegalArgumentException("Image dimensions don't match");
+        }
+        if (layer < 0 || layer >= this.layers) {
+            throw new IndexOutOfBoundsException("Layer " + layer + " out of bounds for " + this.layers + " layers");
+        }
+        RenderSystem.getDevice().createCommandEncoder().writeToTexture(this.getTexture(), image, 0, layer, 0, 0);
+    }
+
+    /**
+     * Sets the sampler used to read this texture.
+     *
+     * @param blur   Whether to use linear filtering
+     * @param mipmap Whether to use the mipmap levels of this texture
+     */
     public void setFilter(boolean blur, boolean mipmap) {
         RenderSystem.assertOnRenderThread();
-        this.blur = blur;
-        this.mipmap = mipmap;
-        int minFilter;
-        int magFilter;
-        if (blur) {
-            minFilter = mipmap ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR;
-            magFilter = GL_LINEAR;
-        } else {
-            minFilter = mipmap ? GL_NEAREST_MIPMAP_LINEAR : GL_NEAREST;
-            magFilter = GL_NEAREST;
-        }
-
-        if (VeilRenderSystem.directStateAccessSupported()) {
-            int id = this.getId();
-            glTextureParameteri(id, GL_TEXTURE_MIN_FILTER, minFilter);
-            glTextureParameteri(id, GL_TEXTURE_MAG_FILTER, magFilter);
-        } else {
-            this.bind();
-            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, minFilter);
-            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, magFilter);
-        }
+        this.sampler = createSampler(blur, mipmap);
     }
 
-    @Override
-    public int getId() {
-        RenderSystem.assertOnRenderThread();
-        if (this.id == -1) {
-            this.id = VeilRenderSystem.createTextures(GL_TEXTURE_2D_ARRAY);
-        }
-
-        return this.id;
+    /**
+     * @return The width of each layer
+     */
+    public int getWidth() {
+        return this.width;
     }
 
-    @Override
-    public void bind() {
-        glBindTexture(GL_TEXTURE_2D_ARRAY, this.getId());
+    /**
+     * @return The height of each layer
+     */
+    public int getHeight() {
+        return this.height;
     }
 
-    @Override
-    public int getTextureTarget() {
-        return GL_TEXTURE_2D_ARRAY;
+    /**
+     * @return The number of layers
+     */
+    public int getLayers() {
+        return this.layers;
     }
 }

@@ -16,7 +16,7 @@ what is possible in modding.
 - **Easings**: Apply easing functions for more natural motion.
 - **Framebuffer**: JSON-driven custom framebuffers.
 - **Post Processing**: A custom post-processing pipeline with easy texture binding.
-- **Shaders**: Full support for all OpenGL shader types, with HLSL and Spir-V support potentially coming in the future.
+- **Shaders**: Resource-pack graphics and compute shaders on OpenGL and Vulkan. Geometry, tessellation, storage buffers, and storage images require device support.
 - **Shader Modification**: Inject and modify existing shaders to suit your needs.
 - **Necromancer**: Bone-based animated models with support for independent entity skeletons and models.
 
@@ -26,6 +26,12 @@ Explore our [Example Mod](https://github.com/FoundryMC/veil-example-mod) to see 
 integrate it into your projects.
 
 For comprehensive documentation and guides, visit our [Veil Developer Wiki](https://github.com/FoundryMC/Veil/wiki).
+
+### Minecraft 26.3
+
+The supported loader for this port is NeoForge. Start the development client with `./gradlew :neoforge:runClient`; choose OpenGL or Vulkan in Minecraft's graphics settings.
+
+The optional Veil editor requires a 26.3 build of [ImGuiMC](https://github.com/FoundryMC/imguimc/tree/26.3). The 26.2 build is only a compile-time dependency. When building the current upstream 26.3 branch for NeoForge, enable the `26.3` NeoForge target and render ImGui before `swapchainBlit` in its `MinecraftMixin`. Its RenderPearl renderer must also retain the compiled ImGui pipeline instead of starting a new asynchronous compilation each frame.
 
 ## Contribution Guidelines
 

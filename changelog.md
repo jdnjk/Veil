@@ -1,2 +1,10 @@
 - Add quasar hot-reloading
 - Fix random particle variation
+- Port alternate-camera world rendering to the 26.3 render graph and scope dynamic buffers to the world draw.
+- Migrate NeoForge's client lifecycle, render-stage dispatch, and packet completion callbacks to 26.3.
+- Use reversed depth and the active backend's clip range for Veil render types and depth reconstruction.
+- Fix light shader variants and use portable RGBA16F attachments for light and post-processing targets.
+- Add native compute dispatch on OpenGL and Vulkan with uniform buffers, storage buffers, storage images, and indirect dispatch.
+- Load resource-pack compute shaders through the Veil shader manager and use indirect GPU culling for large point-light batches where multi-draw is supported.
+- Restore native 2D texture arrays with independent sampling and mipmaps on OpenGL and Vulkan.
+- Restore geometry, tessellation patches, and named graphics storage bindings on capable OpenGL and Vulkan devices.

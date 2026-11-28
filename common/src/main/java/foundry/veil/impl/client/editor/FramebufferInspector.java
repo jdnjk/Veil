@@ -1,6 +1,8 @@
 package foundry.veil.impl.client.editor;
 
-import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.Blaze3D;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.textures.GpuTexture;
 import foundry.imgui.api.ImGuiMC;
 import foundry.veil.Veil;
 import foundry.veil.api.client.editor.SingleWindowInspector;
@@ -9,7 +11,6 @@ import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.api.client.render.VeilRenderer;
 import foundry.veil.api.client.render.framebuffer.AdvancedFbo;
 import foundry.veil.api.client.render.framebuffer.AdvancedFboTextureAttachment;
-import foundry.veil.api.client.render.framebuffer.FramebufferAttachmentDefinition;
 import foundry.veil.api.client.util.TextureDownloader;
 import foundry.veil.api.compat.IrisCompat;
 import foundry.veil.ext.iris.IrisRenderTargetExtension;
@@ -17,7 +18,6 @@ import imgui.ImGui;
 import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiStyleVar;
 import imgui.type.ImBoolean;
-import net.minecraft.util.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
@@ -31,8 +31,6 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
-
-import static org.lwjgl.opengl.GL11C.*;
 
 @ApiStatus.Internal
 public class FramebufferInspector extends SingleWindowInspector {
@@ -114,17 +112,17 @@ public class FramebufferInspector extends SingleWindowInspector {
                     if (this.downloadFramebuffer.isColorTextureAttachment(i)) {
                         AdvancedFboTextureAttachment attachment = this.downloadFramebuffer.getColorTextureAttachment(i);
                         String name = attachment.getName() != null ? attachment.getName() : "Attachment " + i;
-                        result.add(TextureDownloader.save(name, outputFolder, attachment.getId(), true));
+                        result.add(TextureDownloader.save(name, outputFolder, attachment, true));
                     }
                 }
 
                 if (this.downloadFramebuffer.isDepthTextureAttachment()) {
                     AdvancedFboTextureAttachment attachment = this.downloadFramebuffer.getDepthTextureAttachment();
                     String name = attachment.getName() != null ? attachment.getName() : "Depth Attachment";
-                    result.add(TextureDownloader.save(name, outputFolder, attachment.getId(), true));
+                    result.add(TextureDownloader.save(name, outputFolder, attachment, true));
                 }
 
-                CompletableFuture.allOf(result.toArray(new CompletableFuture[0])).thenRunAsync(() -> Util.getPlatform().openFile(outputFolder.toFile()), client);
+                CompletableFuture.allOf(result.toArray(new CompletableFuture[0])).thenRunAsync(() -> Blaze3D.openPath(outputFolder), client);
             } catch (Exception e) {
                 Veil.LOGGER.error("Failed to download framebuffer", e);
             }
@@ -150,7 +148,7 @@ public class FramebufferInspector extends SingleWindowInspector {
                 CompletableFuture.allOf(
                         TextureDownloader.save(name + " Main", outputFolder, this.downloadRenderTarget.veil$getMainTexture(), true),
                         TextureDownloader.save(name + " Alt", outputFolder, this.downloadRenderTarget.veil$getAltTexture(), true)
-                ).thenRunAsync(() -> Util.getPlatform().openFile(outputFolder.toFile()), client);
+                ).thenRunAsync(() -> Blaze3D.openPath(outputFolder), client);
             } catch (Exception e) {
                 Veil.LOGGER.error("Failed to download iris render target", e);
             }
@@ -177,8 +175,8 @@ public class FramebufferInspector extends SingleWindowInspector {
                     }
                     ImGui.beginGroup();
                     AdvancedFboTextureAttachment attachment = buffer.getColorTextureAttachment(i);
-                    ImGui.text(getAttachmentName(i, attachment.getId(), attachment.getName()));
-                    ImGuiMC.image(ImGuiMC.getTexture(attachment), width, height, 0, 1, 1, 0);
+                    ImGui.text(getAttachmentName(i, attachment.getTexture(), attachment.getName()));
+                    ImGuiMC.image(VeilImGuiUtil.getTexture(attachment), width, height, 0, 1, 1, 0);
                     ImGui.endGroup();
                 }
 
@@ -188,8 +186,8 @@ public class FramebufferInspector extends SingleWindowInspector {
                     }
                     ImGui.beginGroup();
                     AdvancedFboTextureAttachment attachment = buffer.getDepthTextureAttachment();
-                    ImGui.text(getAttachmentName(-1, attachment.getId(), attachment.getName()));
-                    ImGuiMC.image(ImGuiMC.getTexture(attachment), width, height, 0, 1, 1, 0);
+                    ImGui.text(getAttachmentName(-1, attachment.getTexture(), attachment.getName()));
+                    ImGuiMC.image(VeilImGuiUtil.getTexture(attachment), width, height, 0, 1, 1, 0);
                     ImGui.endGroup();
                 }
 
@@ -213,10 +211,10 @@ public class FramebufferInspector extends SingleWindowInspector {
                 float width = ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX();
                 float height = width * renderTarget.veil$getHeight() / renderTarget.veil$getWidth();
 
+                // Iris render targets are raw OpenGL textures that ImGuiMC can't display. Only show some basic info about them.
                 int texture = this.showAlt.get() ? renderTarget.veil$getAltTexture() : renderTarget.veil$getMainTexture();
                 ImGui.beginGroup();
-                ImGui.text(getAttachmentName(0, texture, this.showAlt.get() ? "Alt" : "Main"));
-                ImGui.imageWithBg(texture, width, height, 0, 1, 1, 0, 1.0F, 1.0F, 1.0F, 0.5F);
+                ImGui.text((this.showAlt.get() ? "Alt" : "Main") + " (OpenGL texture " + texture + ", " + renderTarget.veil$getWidth() + "x" + renderTarget.veil$getHeight() + ")");
                 ImGui.endGroup();
 
                 if (saveCallback != null && ImGui.button(SAVE.getString(), ImGui.getContentRegionAvailX() - 4, 0)) {
@@ -228,19 +226,14 @@ public class FramebufferInspector extends SingleWindowInspector {
         ImGui.endDisabled();
     }
 
-    private static String getAttachmentName(int index, int id, @Nullable String name) {
-        RenderSystem.bindTexture(id);
+    private static String getAttachmentName(int index, @Nullable GpuTexture texture, @Nullable String name) {
         StringBuilder attachmentName = new StringBuilder(name != null ? name : index == -1 ? I18n.get("inspector.veil.framebuffer.depth_attachment") : (I18n.get("inspector.veil.framebuffer.color_attachment", index)));
-
-        int internalFormat = glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT);
-        for (FramebufferAttachmentDefinition.Format format : FramebufferAttachmentDefinition.Format.values()) {
-            if (internalFormat == format.getInternalFormat()) {
-                attachmentName.append(" (").append(format.name()).append(")");
-                return attachmentName.toString();
-            }
+        if (texture == null || texture.isClosed()) {
+            return attachmentName.toString();
         }
 
-        attachmentName.append(" (0x%X)".formatted(internalFormat));
+        GpuFormat gpuFormat = texture.getFormat();
+        attachmentName.append(" (").append(gpuFormat.name()).append(")");
         return attachmentName.toString();
     }
 }

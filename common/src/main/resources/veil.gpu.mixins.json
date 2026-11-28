@@ -1,0 +1,28 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "foundry.veil.mixin.gpu",
+  "compatibilityLevel": "JAVA_21",
+  "plugin": "foundry.veil.VeilMixinPluginImpl",
+  "client": [
+    "FrontendGpuDeviceAccessor",
+    "FrontendGpuDeviceMixin",
+    "FrontendRenderPassAccessor",
+    "FrontendRenderPassMixin",
+    "GlCommandEncoderMixin",
+    "GlDeviceMixin",
+    "GlPipelineRecompilerMixin",
+    "GlRenderPipelineMixin",
+    "GlTextureAccessor",
+    "VulkanCommandEncoderAccessor",
+    "VulkanConstMixin",
+    "VulkanDeviceAccessor",
+    "VulkanFeatureSetsMixin",
+    "VulkanGpuTextureViewMixin",
+    "VulkanRenderPassAccessor",
+    "VulkanRenderPipelineMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -42,7 +42,7 @@
       "filter": {
         "blur": true
       },
-      "format": "RGB16F"
+      "format": "RGBA16F"
     },
     "layer2": {
       "width": "q.screen_width / 4.0",
@@ -51,7 +51,7 @@
       "filter": {
         "blur": true
       },
-      "format": "RGB16F"
+      "format": "RGBA16F"
     },
     "layer3": {
       "width": "q.screen_width / 2.0",
@@ -60,7 +60,7 @@
       "filter": {
         "blur": true
       },
-      "format": "RGB16F"
+      "format": "RGBA16F"
     },
     "layer4": {
       "width": "q.screen_width",
@@ -69,7 +69,7 @@
       "filter": {
         "blur": true
       },
-      "format": "RGB16F"
+      "format": "RGBA16F"
     }
   },
   "textures": {

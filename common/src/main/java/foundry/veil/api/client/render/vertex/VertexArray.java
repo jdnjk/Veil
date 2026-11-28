@@ -156,8 +156,12 @@ public final class VertexArray implements NativeResource {
     public PrimitiveTopology getDrawMode() { return this.topology; }
     public void setDrawMode(PrimitiveTopology topology) { this.topology = Objects.requireNonNull(topology); }
 
-    private void bindBuffers(RenderPass pass) {
+    private void bindVertices(RenderPass pass) {
         for (int i = 0; i < this.vertices.size(); i++) pass.setVertexBuffer(i, this.vertices.get(i).slice);
+    }
+
+    private void bindBuffers(RenderPass pass) {
+        this.bindVertices(pass);
         GpuBuffer indices = this.sequential != null ? this.sequential.getBuffer() : this.indices;
         pass.setIndexBuffer(Objects.requireNonNull(indices, "Mesh has no index buffer"), this.getIndexType());
     }
@@ -169,6 +173,17 @@ public final class VertexArray implements NativeResource {
 
     public void drawInstanced(RenderPass pass, int instances) {
         this.drawIndexed(pass, this.indexCount, instances, 0, 0, 0);
+    }
+
+    private void drawMesh(RenderPass pass, int instances, boolean tessellated) {
+        if (tessellated && this.sequential != null) {
+            // Patch control points use the source vertices, not the sequential quad/line triangle indices.
+            var stream = this.vertices.getFirst();
+            this.bindVertices(pass);
+            pass.draw(Math.toIntExact(stream.slice.length() / stream.format.getVertexSize()), instances, 0, 0);
+        } else {
+            this.drawInstanced(pass, instances);
+        }
     }
 
     public void drawIndexed(RenderPass pass, int count, int instances, int firstIndex, int vertexOffset, int firstInstance) {
@@ -214,7 +229,7 @@ public final class VertexArray implements NativeResource {
         this.checkOpen();
         if (instances < 0) throw new IllegalArgumentException("Negative instance count");
         if (this.indexCount == 0 || instances == 0) return;
-        MeshRenderTypeDraw.draw(this, renderType, uniforms, pass -> this.drawInstanced(pass, instances));
+        MeshRenderTypeDraw.draw(this, renderType, uniforms, (pass, tessellated) -> this.drawMesh(pass, instances, tessellated));
     }
 
     /** Draws exactly one layer (e.g. when per-layer material state must be restored after submission). */
@@ -222,12 +237,12 @@ public final class VertexArray implements NativeResource {
         this.checkOpen();
         if (instances < 0) throw new IllegalArgumentException("Negative instance count");
         if (this.indexCount == 0 || instances == 0) return;
-        MeshRenderTypeDraw.drawLayer(this, layer, uniforms, pass -> this.drawInstanced(pass, instances));
+        MeshRenderTypeDraw.drawLayer(this, layer, uniforms, (pass, tessellated) -> this.drawMesh(pass, instances, tessellated));
     }
 
     public void drawIndirectWithRenderType(RenderType renderType, GpuBufferSlice commands, int drawCount, int stride) {
         this.checkOpen();
-        MeshRenderTypeDraw.draw(this, renderType, null, pass -> this.drawIndirect(pass, commands, drawCount, stride));
+        MeshRenderTypeDraw.draw(this, renderType, null, (pass, tessellated) -> this.drawIndirect(pass, commands, drawCount, stride));
     }
 
     private void checkOpen() {

@@ -1,49 +1,43 @@
 package foundry.veil.impl.client.editor;
 
-import com.mojang.renderpearl.backend.opengl.GlStateManager;
-import com.mojang.blaze3d.platform.TextureUtil;
+import com.mojang.blaze3d.Blaze3D;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import foundry.imgui.api.ImGuiMC;
+import foundry.imgui.api.ImGuiTextureProvider;
 import foundry.veil.Veil;
 import foundry.veil.api.client.editor.SingleWindowInspector;
+import foundry.veil.api.client.imgui.VeilImGuiUtil;
 import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.api.client.render.framebuffer.AdvancedFbo;
 import foundry.veil.api.client.render.shader.program.ShaderProgram;
 import foundry.veil.api.client.render.shader.uniform.ShaderUniform;
 import foundry.veil.api.client.util.TextureDownloader;
+import foundry.veil.ext.TextureManagerExtension;
 import imgui.ImGui;
 import imgui.flag.ImGuiDir;
 import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImBoolean;
-import it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
-import it.unimi.dsi.fastutil.ints.IntArraySet;
-import it.unimi.dsi.fastutil.ints.IntSet;
-import it.unimi.dsi.fastutil.objects.ObjectIterator;
-import net.minecraft.util.Util;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
+import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.system.NativeResource;
 
 import java.io.IOException;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.util.LinkedList;
-import java.util.List;
+import java.util.*;
 import java.util.concurrent.CompletableFuture;
 
-import static org.lwjgl.opengl.GL11C.*;
-import static org.lwjgl.opengl.GL12C.GL_TEXTURE_DEPTH;
-import static org.lwjgl.opengl.GL13C.GL_TEXTURE_BINDING_CUBE_MAP;
-import static org.lwjgl.opengl.GL13C.GL_TEXTURE_CUBE_MAP;
-import static org.lwjgl.opengl.GL20C.glIsTexture;
-import static org.lwjgl.opengl.GL30C.GL_TEXTURE_2D_ARRAY;
-import static org.lwjgl.opengl.GL30C.GL_TEXTURE_BINDING_2D_ARRAY;
-import static org.lwjgl.opengl.GL45C.GL_TEXTURE_TARGET;
-import static org.lwjgl.opengl.GL45C.glGetTextureParameteri;
-
+/**
+ * Displays every texture registered in the Minecraft texture manager.
+ * <p>
+ * In 26.3 there is no way to enumerate raw GPU textures across backends, so this inspects
+ * {@link net.minecraft.client.renderer.texture.TextureManager} entries instead of scanning OpenGL ids.
+ */
 @ApiStatus.Internal
 public class TextureInspector extends SingleWindowInspector {
 
@@ -56,50 +50,41 @@ public class TextureInspector extends SingleWindowInspector {
     private static final Identifier DEBUG_CUBEMAP_SHADER = Veil.veilPath("debug/cubemap");
     private static final Identifier DEBUG_ARRAY_SHADER = Veil.veilPath("debug/array");
 
-    private final IntSet texturesSet;
-    private final Int2ObjectMap<OpenTexture> openTextures;
-    private final Int2ObjectMap<TextureStorage> textureStorage;
+    private final Map<Identifier, OpenTexture> openTextures;
+    private final Map<Identifier, TextureStorage> textureStorage;
     private final ImBoolean flipX;
     private final ImBoolean flipY;
-    private int[] textures;
+    private Identifier[] textures;
     private int selectedTexture;
-    private int selectedTarget;
     private boolean downloadTextures;
     private CompletableFuture<?> downloadFuture;
 
     public TextureInspector() {
-        this.texturesSet = new IntArraySet();
-        this.openTextures = new Int2ObjectArrayMap<>();
-        this.textureStorage = new Int2ObjectArrayMap<>();
+        this.openTextures = new LinkedHashMap<>();
+        this.textureStorage = new HashMap<>();
         this.flipX = new ImBoolean();
         this.flipY = new ImBoolean();
-        this.textures = new int[0];
+        this.textures = new Identifier[0];
         this.selectedTexture = 0;
-        this.selectedTarget = 0;
         this.downloadFuture = null;
     }
 
+    private static Map<Identifier, AbstractTexture> getTextures() {
+        return ((TextureManagerExtension) Minecraft.getInstance().getTextureManager()).veil$getTextures();
+    }
+
     private void scanTextures() {
-        this.texturesSet.clear();
-        for (int i = 0; i < 10000; i++) {
-            if (!glIsTexture(i)) {
-                continue;
-            }
+        Map<Identifier, AbstractTexture> registered = getTextures();
+        if (this.textures.length != registered.size()) {
+            Identifier selected = this.getSelectedTexture();
+            this.textures = registered.keySet().stream().sorted().toArray(Identifier[]::new);
+            this.selectedTexture = selected != null ? Math.max(0, Arrays.asList(this.textures).indexOf(selected)) : 0;
+            this.openTextures.keySet().removeIf(a -> !registered.containsKey(a));
 
-            this.texturesSet.add(i);
-        }
-
-        if (this.textures.length != this.texturesSet.size()) {
-            if (!this.texturesSet.contains(this.selectedTexture)) {
-                this.selectedTexture = 0;
-            }
-            this.textures = this.texturesSet.toIntArray();
-            this.openTextures.keySet().removeIf(a -> !this.texturesSet.contains(a));
-
-            ObjectIterator<Int2ObjectMap.Entry<TextureStorage>> iterator = this.textureStorage.int2ObjectEntrySet().iterator();
+            Iterator<Map.Entry<Identifier, TextureStorage>> iterator = this.textureStorage.entrySet().iterator();
             while (iterator.hasNext()) {
-                Int2ObjectMap.Entry<TextureStorage> entry = iterator.next();
-                if (!this.texturesSet.contains(entry.getIntKey())) {
+                Map.Entry<Identifier, TextureStorage> entry = iterator.next();
+                if (!registered.containsKey(entry.getKey())) {
                     entry.getValue().free();
                     iterator.remove();
                 }
@@ -117,22 +102,21 @@ public class TextureInspector extends SingleWindowInspector {
         return RENDERER_GROUP;
     }
 
-    private int getSelectedTexture() {
-        return this.selectedTexture < 0 || this.selectedTexture >= this.textures.length ? 0 : this.textures[this.selectedTexture];
+    private @Nullable Identifier getSelectedTexture() {
+        return this.selectedTexture < 0 || this.selectedTexture >= this.textures.length ? null : this.textures[this.selectedTexture];
     }
 
     @Override
     protected void renderComponents() {
         this.scanTextures();
 
-        int selectedId = this.getSelectedTexture();
+        Identifier selectedId = this.getSelectedTexture();
         int[] value = {this.selectedTexture};
 
         ImGui.beginDisabled(this.textures.length == 0);
         ImGui.setNextItemWidth(ImGui.getContentRegionAvailX() / 2);
-        if (ImGui.sliderInt("##textures", value, 0, this.textures.length - 1, selectedId == 0 ? NO_TEXTURE.getString() : Integer.toString(selectedId))) {
+        if (ImGui.sliderInt("##textures", value, 0, this.textures.length - 1, selectedId == null ? NO_TEXTURE.getString() : selectedId.toString())) {
             this.selectedTexture = value[0];
-            this.selectedTarget = 0;
         }
         ImGui.endDisabled();
         ImGui.sameLine();
@@ -141,14 +125,12 @@ public class TextureInspector extends SingleWindowInspector {
         ImGui.beginDisabled(this.selectedTexture <= 0);
         if (ImGui.arrowButton("##left", ImGuiDir.Left)) {
             this.selectedTexture--;
-            this.selectedTarget = 0;
         }
         ImGui.endDisabled();
         ImGui.beginDisabled(this.selectedTexture >= this.textures.length - 1);
         ImGui.sameLine(0.0f, ImGui.getStyle().getItemInnerSpacingX());
         if (ImGui.arrowButton("##right", ImGuiDir.Right)) {
             this.selectedTexture++;
-            this.selectedTarget = 0;
         }
         ImGui.endDisabled();
         ImGui.popButtonRepeat();
@@ -163,9 +145,10 @@ public class TextureInspector extends SingleWindowInspector {
 
         // Update texture id after switching
         selectedId = this.getSelectedTexture();
-        ImGui.beginDisabled(this.openTextures.containsKey(selectedId) && this.openTextures.get(selectedId).visible.get());
+        OpenTexture openTexture = selectedId != null ? this.openTextures.get(selectedId) : null;
+        ImGui.beginDisabled(selectedId == null || (openTexture != null && openTexture.visible.get()));
         ImGui.sameLine(0.0f, ImGui.getStyle().getItemInnerSpacingX());
-        if (ImGui.button(POP_OUT.getString())) {
+        if (ImGui.button(POP_OUT.getString()) && selectedId != null) {
             this.openTextures.put(selectedId, new OpenTexture(this.flipX.get(), this.flipY.get()));
         }
         ImGui.endDisabled();
@@ -176,7 +159,7 @@ public class TextureInspector extends SingleWindowInspector {
         ImGui.sameLine(0.0f, ImGui.getStyle().getItemInnerSpacingX());
         ImGui.checkbox(FLIP_Y.getString(), this.flipY);
 
-        if (selectedId != 0) {
+        if (selectedId != null) {
             this.addImage(selectedId, this.flipX.get(), this.flipY.get());
         }
     }
@@ -185,10 +168,10 @@ public class TextureInspector extends SingleWindowInspector {
     public void render() {
         super.render();
 
-        ObjectIterator<Int2ObjectMap.Entry<OpenTexture>> iterator = this.openTextures.int2ObjectEntrySet().iterator();
+        Iterator<Map.Entry<Identifier, OpenTexture>> iterator = this.openTextures.entrySet().iterator();
         while (iterator.hasNext()) {
-            Int2ObjectMap.Entry<OpenTexture> entry = iterator.next();
-            int id = entry.getIntKey();
+            Map.Entry<Identifier, OpenTexture> entry = iterator.next();
+            Identifier id = entry.getKey();
 
             OpenTexture texture = entry.getValue();
             if (!texture.visible.get()) {
@@ -200,7 +183,7 @@ public class TextureInspector extends SingleWindowInspector {
                 open.set(true);
                 ImGui.setNextWindowSize(800, 600);
             }
-            if (ImGui.begin(I18n.get("inspector.veil.texture.asset", id), open, ImGuiWindowFlags.NoSavedSettings)) {
+            if (ImGui.begin(I18n.get("inspector.veil.texture.asset", id.toString()), open, ImGuiWindowFlags.NoSavedSettings)) {
                 ImBoolean flipX = texture.flipX;
                 ImBoolean flipY = texture.flipY;
                 ImGui.checkbox(FLIP_X.getString(), flipX);
@@ -239,21 +222,25 @@ public class TextureInspector extends SingleWindowInspector {
                 }
 
                 List<CompletableFuture<?>> result = new LinkedList<>();
-                for (int i : this.texturesSet) {
-                    result.add(TextureDownloader.save(Integer.toString(i), outputFolder, i, false));
+                for (Map.Entry<Identifier, AbstractTexture> entry : getTextures().entrySet()) {
+                    if (getTexture(entry.getValue()) == null) {
+                        continue;
+                    }
+                    result.add(TextureDownloader.save(entry.getKey().toDebugFileName(), outputFolder, entry.getValue(), false));
                 }
 
-                this.downloadFuture = CompletableFuture.allOf(result.toArray(new CompletableFuture[0])).thenRunAsync(() -> Util.getPlatform().openFile(outputFolder.toFile()), client);
+                this.downloadFuture = CompletableFuture.allOf(result.toArray(new CompletableFuture[0])).thenRunAsync(() -> Blaze3D.openPath(outputFolder), client);
             } catch (Exception e) {
                 Veil.LOGGER.error("Failed to download textures", e);
+                this.downloadFuture = null;
             }
         }
     }
 
     @Override
     public void renderMenuBar() {
-        for (Int2ObjectMap.Entry<OpenTexture> entry : this.openTextures.int2ObjectEntrySet()) {
-            ImGui.menuItem(I18n.get("inspector.veil.texture.asset", entry.getIntKey()), null, entry.getValue().visible);
+        for (Map.Entry<Identifier, OpenTexture> entry : this.openTextures.entrySet()) {
+            ImGui.menuItem(I18n.get("inspector.veil.texture.asset", entry.getKey().toString()), null, entry.getValue().visible);
         }
     }
 
@@ -265,124 +252,70 @@ public class TextureInspector extends SingleWindowInspector {
     @Override
     public void onHide() {
         super.onHide();
-        this.texturesSet.clear();
         this.textureStorage.values().forEach(TextureStorage::free);
         this.textureStorage.clear();
-        this.textures = new int[0];
+        this.textures = new Identifier[0];
         this.selectedTexture = 0;
-        this.selectedTarget = 0;
     }
 
-    /**
-     * This method tries to guess the texture binding for the specified texture.
-     * <br>
-     * On legacy systems it checks for a binding that doesn't throw an error.
-     *
-     * @param texture The texture to bind
-     * @return The target the texture is bound to or <code>0</code> if unsupported
-     */
-    private int bindTexture(int texture) {
-        if (this.selectedTarget == -1) {
-            return 0;
+    private static @Nullable GpuTexture getTexture(AbstractTexture texture) {
+        try {
+            GpuTexture gpuTexture = texture.getTexture();
+            return gpuTexture == null || gpuTexture.isClosed() ? null : gpuTexture;
+        } catch (IllegalStateException e) {
+            // Not uploaded yet
+            return null;
         }
-        if (this.selectedTarget == 0 && VeilRenderSystem.directStateAccessSupported()) {
-            this.selectedTarget = glGetTextureParameteri(texture, GL_TEXTURE_TARGET);
-        }
-        if (this.selectedTarget != 0) {
-            if (this.selectedTarget == GL_TEXTURE_2D) {
-                GlStateManager._bindTexture(texture);
-            } else {
-                glBindTexture(this.selectedTarget, texture);
-            }
-            return this.selectedTarget;
-        }
-
-        // Clear errors
-        while (glGetError() != GL_NO_ERROR) {
-        }
-
-        // Texture 2D
-        {
-            int old = glGetInteger(GL_TEXTURE_BINDING_2D);
-            GlStateManager._bindTexture(texture);
-            if (glGetError() == GL_NO_ERROR) {
-                return this.selectedTarget = GL_TEXTURE_2D;
-            }
-            GlStateManager._bindTexture(old);
-        }
-
-        // Array Texture
-        {
-            int old = glGetInteger(GL_TEXTURE_BINDING_2D_ARRAY);
-            glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
-            if (glGetError() == GL_NO_ERROR) {
-                return this.selectedTarget = GL_TEXTURE_2D_ARRAY;
-            }
-            glBindTexture(GL_TEXTURE_2D_ARRAY, old);
-        }
-
-        // Cubemap
-        {
-            int old = glGetInteger(GL_TEXTURE_BINDING_CUBE_MAP);
-            glBindTexture(GL_TEXTURE_CUBE_MAP, texture);
-            if (glGetError() == GL_NO_ERROR) {
-                return this.selectedTarget = GL_TEXTURE_CUBE_MAP;
-            }
-            glBindTexture(GL_TEXTURE_CUBE_MAP, old);
-        }
-
-        this.selectedTarget = -1;
-        return 0;
     }
 
-    private void addImage(int selectedId, boolean flipX, boolean flipY) {
-        int target = this.bindTexture(selectedId);
-        if (target == 0) {
+    private void freeStorage(Identifier id) {
+        TextureStorage storage = this.textureStorage.remove(id);
+        if (storage != null) {
+            storage.free();
+        }
+    }
+
+    private void addImage(Identifier id, boolean flipX, boolean flipY) {
+        AbstractTexture texture = getTextures().get(id);
+        GpuTexture gpuTexture = texture != null ? getTexture(texture) : null;
+        if (gpuTexture == null) {
+            this.freeStorage(id);
+            ImGui.textDisabled(NO_TEXTURE.getString());
             return;
         }
 
-        if (target == GL_TEXTURE_CUBE_MAP) {
-            TextureStorage storage = this.textureStorage.get(selectedId);
-            if (!(storage instanceof CubemapStorage)) {
-                if (storage != null) {
-                    this.textureStorage.remove(selectedId);
-                    storage.free();
+        int width = gpuTexture.getWidth(0);
+        int height = gpuTexture.getHeight(0);
+        int layers = gpuTexture.getDepthOrLayers();
+        ImGui.textDisabled(width + "x" + height + (layers > 1 ? "x" + layers : "") + " " + gpuTexture.getFormat() + ", " + gpuTexture.getMipLevels() + " mip level(s)");
+
+        float size = ImGui.getContentRegionAvailX();
+        float u0 = flipX ? 1 : 0;
+        float v0 = flipY ? 1 : 0;
+        float u1 = flipX ? 0 : 1;
+        float v1 = flipY ? 0 : 1;
+
+        if ((gpuTexture.usage() & GpuTexture.USAGE_CUBEMAP_COMPATIBLE) != 0 && layers == 6) {
+            if (!(this.textureStorage.get(id) instanceof CubemapStorage)) {
+                this.freeStorage(id);
+            }
+            CubemapStorage cubemapStorage = (CubemapStorage) this.textureStorage.computeIfAbsent(id, unused -> new CubemapStorage());
+            if (cubemapStorage.render(texture, (int) size, (int) (size / 2.0F))) {
+                ImGuiMC.imageWithBg(cubemapStorage.getTexture(), size, size / 2.0F, u0, v0, u1, v1, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F);
+            }
+        } else if (layers > 1) {
+            if (!(this.textureStorage.get(id) instanceof ArrayStorage)) {
+                this.freeStorage(id);
+            }
+            ArrayStorage arrayStorage = (ArrayStorage) this.textureStorage.computeIfAbsent(id, unused -> new ArrayStorage());
+            if (arrayStorage.render(texture, width, height, layers)) {
+                for (int i = 0; i < layers; i++) {
+                    ImGuiMC.imageWithBg(arrayStorage.getTexture(i), size, size * (float) height / (float) width, u0, v0, u1, v1, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F);
                 }
             }
-            CubemapStorage cubemapStorage = (CubemapStorage) this.textureStorage.computeIfAbsent(selectedId, unused -> new CubemapStorage());
-            float size = ImGui.getContentRegionAvailX();
-
-            cubemapStorage.render((int) size, (int) (size / 2.0F));
-            ImGui.imageWithBg(cubemapStorage.renderedTextureId(), size, size / 2.0F, flipX ? 1 : 0, flipY ? 1 : 0, flipX ? 0 : 1, flipY ? 0 : 1, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F);
-        } else if (target == GL_TEXTURE_2D_ARRAY) {
-            TextureStorage storage = this.textureStorage.get(selectedId);
-            if (!(storage instanceof ArrayStorage)) {
-                if (storage != null) {
-                    this.textureStorage.remove(selectedId);
-                    storage.free();
-                }
-            }
-            ArrayStorage arrayStorage = (ArrayStorage) this.textureStorage.computeIfAbsent(selectedId, unused -> new ArrayStorage());
-
-            int width = glGetTexLevelParameteri(GL_TEXTURE_2D_ARRAY, 0, GL_TEXTURE_WIDTH);
-            int height = glGetTexLevelParameteri(GL_TEXTURE_2D_ARRAY, 0, GL_TEXTURE_HEIGHT);
-            int depth = glGetTexLevelParameteri(GL_TEXTURE_2D_ARRAY, 0, GL_TEXTURE_DEPTH);
-            float size = ImGui.getContentRegionAvailX();
-
-            arrayStorage.render(selectedId, width, height, depth);
-            for (int i = 0; i < depth; i++) {
-                ImGui.imageWithBg(arrayStorage.renderedTextureId(i), size, size * (float) height / (float) width, flipX ? 1 : 0, flipY ? 1 : 0, flipX ? 0 : 1, flipY ? 0 : 1, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F);
-            }
-        } else if (target == GL_TEXTURE_2D) {
-            TextureStorage storage = this.textureStorage.remove(selectedId);
-            if (storage != null) {
-                storage.free();
-            }
-
-            int width = glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH);
-            int height = glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT);
-            float size = ImGui.getContentRegionAvailX();
-            ImGui.imageWithBg(selectedId, size, size * (float) height / (float) width, flipX ? 1 : 0, flipY ? 1 : 0, flipX ? 0 : 1, flipY ? 0 : 1, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F);
+        } else {
+            this.freeStorage(id);
+            ImGuiMC.imageWithBg(VeilImGuiUtil.getTexture(texture), size, size * (float) height / (float) width, u0, v0, u1, v1, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F);
         }
     }
 
@@ -396,34 +329,48 @@ public class TextureInspector extends SingleWindowInspector {
     private sealed interface TextureStorage extends NativeResource {
     }
 
+    private static AdvancedFbo createFbo(@Nullable AdvancedFbo fbo, int width, int height, String label) {
+        if (fbo != null && fbo.getWidth() == width && fbo.getHeight() == height) {
+            return fbo;
+        }
+        if (fbo != null) {
+            fbo.free();
+        }
+        return AdvancedFbo.withSize(width, height)
+                .addColorTextureBuffer()
+                .setDebugLabel(label)
+                .build(true);
+    }
+
+    /**
+     * Renders a cubemap into an equirectangular 2D texture so ImGui can display it.
+     */
     private static final class CubemapStorage implements TextureStorage {
 
         private AdvancedFbo fbo;
 
-        public void render(int width, int height) {
+        public boolean render(AbstractTexture texture, int width, int height) {
+            if (width <= 0 || height <= 0) {
+                return false;
+            }
+
             ShaderProgram shaderProgram = VeilRenderSystem.setShader(DEBUG_CUBEMAP_SHADER);
             if (shaderProgram == null) {
                 this.free();
-                return;
+                return false;
             }
 
-            if (this.fbo == null || this.fbo.getWidth() != width || this.fbo.getHeight() != height) {
-                this.free();
-                this.fbo = AdvancedFbo.withSize(width, height)
-                        .addColorTextureBuffer()
-                        .setDebugLabel("Texture Inspector Cubemap")
-                        .build(true);
-            }
-
-            this.fbo.bind(true);
+            this.fbo = createFbo(this.fbo, width, height, "Texture Inspector Cubemap");
             this.fbo.clear();
-            shaderProgram.bind();
+            shaderProgram.setTexture("DiffuseSampler0", texture);
+            this.fbo.bindDraw(false);
             VeilRenderSystem.drawScreenQuad();
             AdvancedFbo.unbind();
+            return true;
         }
 
-        public int renderedTextureId() {
-            return this.fbo.getColorTextureAttachment(0).getId();
+        public ImGuiTextureProvider getTexture() {
+            return VeilImGuiUtil.getTexture(this.fbo.getColorTextureAttachment(0));
         }
 
         @Override
@@ -435,71 +382,56 @@ public class TextureInspector extends SingleWindowInspector {
         }
     }
 
+    /**
+     * Renders every layer of an array texture into separate 2D textures so ImGui can display them.
+     */
     private static final class ArrayStorage implements TextureStorage {
 
-        private AdvancedFbo fbo;
-        private int[] textures;
+        private final List<AdvancedFbo> layers = new ArrayList<>();
 
-        public void render(int texture, int width, int height, int layers) {
+        public boolean render(AbstractTexture texture, int width, int height, int layerCount) {
             ShaderProgram shaderProgram = VeilRenderSystem.setShader(DEBUG_ARRAY_SHADER);
-            if (shaderProgram == null || layers == 0) {
+            if (shaderProgram == null || layerCount == 0) {
                 this.free();
-                return;
+                return false;
             }
 
-            if (this.textures == null || this.textures.length != layers) {
-                if (this.textures != null) {
-                    glDeleteTextures(this.textures);
+            while (this.layers.size() > layerCount) {
+                this.layers.removeLast().free();
+            }
+            for (int i = 0; i < layerCount; i++) {
+                AdvancedFbo old = i < this.layers.size() ? this.layers.get(i) : null;
+                AdvancedFbo fbo = createFbo(old, width, height, "Texture Inspector Array " + i);
+                if (i < this.layers.size()) {
+                    this.layers.set(i, fbo);
+                } else {
+                    this.layers.add(fbo);
                 }
-
-                this.textures = new int[layers];
-                VeilRenderSystem.createTextures(GL_TEXTURE_2D, this.textures);
-                for (int tex : this.textures) {
-                    GlStateManager._bindTexture(tex);
-                    TextureUtil.prepareImage(tex, width, height);
-                }
-                glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
             }
 
-            if (this.fbo == null || this.fbo.getWidth() != width || this.fbo.getHeight() != height) {
-                if (this.fbo != null) {
-                    this.fbo.free();
-                    this.fbo = null;
-                }
-                this.fbo = AdvancedFbo.withSize(width, height)
-                        .addColorTextureWrapper(this.textures[0])
-                        .setDebugLabel("Texture Inspector Array")
-                        .build(true);
-            }
-
-            this.fbo.bind(true);
-            shaderProgram.bind();
+            shaderProgram.setTexture("DiffuseSampler0", texture);
             ShaderUniform indexUniform = shaderProgram.getUniform("Index");
-            for (int i = 0; i < layers; i++) {
-                this.fbo.setColorAttachmentTexture(0, this.textures[i]);
-                this.fbo.clear();
+            for (int i = 0; i < layerCount; i++) {
+                AdvancedFbo fbo = this.layers.get(i);
+                fbo.clear();
                 if (indexUniform != null) {
                     indexUniform.setInt(i);
                 }
+                fbo.bindDraw(false);
                 VeilRenderSystem.drawScreenQuad();
             }
             AdvancedFbo.unbind();
+            return true;
         }
 
-        public int renderedTextureId(int index) {
-            return this.textures == null || index < 0 || index >= this.textures.length ? MissingTextureAtlasSprite.getTexture().getId() : this.textures[index];
+        public ImGuiTextureProvider getTexture(int index) {
+            return VeilImGuiUtil.getTexture(this.layers.get(index).getColorTextureAttachment(0));
         }
 
         @Override
         public void free() {
-            if (this.fbo != null) {
-                this.fbo.free();
-                this.fbo = null;
-            }
-            if (this.textures != null) {
-                glDeleteTextures(this.textures);
-                this.textures = null;
-            }
+            this.layers.forEach(AdvancedFbo::free);
+            this.layers.clear();
         }
     }
 }

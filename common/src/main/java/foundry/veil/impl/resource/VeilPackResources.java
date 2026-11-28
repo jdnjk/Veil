@@ -1,23 +1,23 @@
 package foundry.veil.impl.resource;
 
 import com.mojang.blaze3d.platform.NativeImage;
-import com.mojang.blaze3d.platform.TextureUtil;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.textures.FilterMode;
 import foundry.veil.api.resource.VeilResource;
 import foundry.veil.impl.resource.tree.VeilResourceFolder;
+import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.PackType;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.system.NativeResource;
 
-import static org.lwjgl.opengl.GL11C.*;
-
 @ApiStatus.Internal
 public class VeilPackResources implements NativeResource {
 
     private final String name;
     private final VeilResourceFolder root;
-    private int texture;
+    private @Nullable DynamicTexture texture;
 
     public VeilPackResources(String name) {
         this.name = name;
@@ -60,14 +60,18 @@ public class VeilPackResources implements NativeResource {
     }
 
     public void loadIcon(NativeImage image, boolean blur) {
-        if (this.texture == 0) {
-            this.texture = glGenTextures();
-        }
+        RenderSystem.assertOnRenderThread();
+        this.free();
 
-        TextureUtil.prepareImage(this.texture, image.getWidth(), image.getHeight());
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, blur ? GL_LINEAR : GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, blur ? GL_LINEAR : GL_NEAREST);
-        image.upload(0, 0, 0, false);
+        // The caller owns the image, so copy it into a texture-owned image
+        DynamicTexture texture = new DynamicTexture(() -> "Veil Pack Icon " + this.name, image.getWidth(), image.getHeight(), false) {
+            {
+                this.sampler = RenderSystem.getSamplerCache().getClampToEdge(blur ? FilterMode.LINEAR : FilterMode.NEAREST);
+            }
+        };
+        texture.getPixels().copyFrom(image);
+        texture.upload();
+        this.texture = texture;
     }
 
     public String getName() {
@@ -78,15 +82,18 @@ public class VeilPackResources implements NativeResource {
         return this.root;
     }
 
-    public int getTexture() {
+    /**
+     * @return The pack icon texture or <code>null</code> if the pack has no icon
+     */
+    public @Nullable DynamicTexture getTexture() {
         return this.texture;
     }
 
     @Override
     public void free() {
-        if (this.texture != 0) {
-            glDeleteTextures(this.texture);
-            this.texture = 0;
+        if (this.texture != null) {
+            this.texture.close();
+            this.texture = null;
         }
     }
 }

@@ -5,8 +5,7 @@
   "compatibilityLevel": "JAVA_21",
   "plugin": "foundry.veil.VeilMixinPluginImpl",
   "client": [
-    "client.NecromancerClientLevelMixin",
-    "client.NecromancerLevelRendererMixin"
+    "client.NecromancerClientLevelMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -20,18 +20,16 @@ import foundry.veil.impl.client.render.pipeline.VeilBloomRenderer;
 import foundry.veil.impl.client.render.pipeline.VeilFirstPersonRenderer;
 import foundry.veil.impl.client.render.rendertype.DynamicRenderTypeManager;
 import foundry.veil.impl.client.render.shader.injection.ShaderInjectionManager;
-import foundry.veil.mixin.pipeline.accessor.PipelineReloadableResourceManagerAccessor;
 import net.minecraft.ChatFormatting;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.PreparableReloadListener;
-import net.minecraft.server.packs.resources.ReloadableResourceManager;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Arrays;
-import java.util.List;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -67,7 +65,7 @@ public class VeilRenderer implements ResourceManagerReloadListener {
     private final GuiInfo guiInfo;
 
     @ApiStatus.Internal
-    public VeilRenderer(ReloadableResourceManager resourceManager, Window window) {
+    public VeilRenderer(Window window) {
         this.dynamicBufferManager = new DynamicBufferManager(window.getWidth(), window.getHeight());
         this.shaderPreDefinitions = new ShaderPreDefinitions();
         this.shaderModificationManager = new ShaderModificationManager();
@@ -78,23 +76,23 @@ public class VeilRenderer implements ResourceManagerReloadListener {
         this.dynamicRenderTypeManager = new DynamicRenderTypeManager();
         this.quasarParticleManager = new ParticleSystemManager();
         this.flareEffectManager = new FlareEffectManager();
-        this.editorManager = new EditorManager(resourceManager);
+        this.editorManager = new EditorManager();
         this.cameraMatrices = new CameraMatrices();
         this.lightRenderer = new LightRenderer();
         this.screenShakeManager = new ScreenShakeManager();
         this.guiInfo = new GuiInfo();
+    }
 
-        List<PreparableReloadListener> listeners = ((PipelineReloadableResourceManagerAccessor) resourceManager).getListeners();
-
-        // This must finish loading before the game renderer so modifications can apply on load
-        listeners.add(0, this.shaderInjectionManager);
-        // This must be before vanilla shaders so vanilla shaders can be replaced
-        listeners.add(1, this.shaderManager);
-        resourceManager.registerReloadListener(this.framebufferManager);
-        resourceManager.registerReloadListener(this.postProcessingManager);
-        resourceManager.registerReloadListener(this.dynamicRenderTypeManager);
-        resourceManager.registerReloadListener(this.flareEffectManager.getShellManager());
-        resourceManager.registerReloadListener(this);
+    @ApiStatus.Internal
+    public void registerReloadListeners(BiConsumer<Identifier, PreparableReloadListener> register) {
+        register.accept(Veil.veilPath("shader_injections"), this.shaderInjectionManager);
+        register.accept(Veil.veilPath("shaders"), this.shaderManager);
+        register.accept(Veil.veilPath("framebuffers"), this.framebufferManager);
+        register.accept(Veil.veilPath("post"), this.postProcessingManager);
+        register.accept(Veil.veilPath("render_types"), this.dynamicRenderTypeManager);
+        register.accept(Veil.veilPath("shells"), this.flareEffectManager.getShellManager());
+        register.accept(Veil.veilPath("editors"), this.editorManager);
+        register.accept(Veil.veilPath("renderer"), this);
     }
 
     @ApiStatus.Internal

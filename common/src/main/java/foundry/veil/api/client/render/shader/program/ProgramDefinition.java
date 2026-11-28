@@ -195,6 +195,7 @@ public record ProgramDefinition(@Nullable Identifier vertex,
             }
             if (geometry != null) {
                 sources.put(GL_GEOMETRY_SHADER, geometry);
+                requiredFeatures.add(ShaderFeature.GEOMETRY);
             }
             if (fragment != null) {
                 sources.put(GL_FRAGMENT_SHADER, fragment);

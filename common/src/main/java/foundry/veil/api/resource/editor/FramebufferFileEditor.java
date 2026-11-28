@@ -6,10 +6,12 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.JsonOps;
+import foundry.imgui.api.ImGuiMC;
 import foundry.veil.Veil;
 import foundry.veil.api.client.imgui.VeilImGuiUtil;
 import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.api.client.render.framebuffer.AdvancedFbo;
+import foundry.veil.api.client.render.framebuffer.AdvancedFboTextureAttachment;
 import foundry.veil.api.client.render.framebuffer.FramebufferAttachmentDefinition;
 import foundry.veil.api.client.render.framebuffer.FramebufferDefinition;
 import foundry.veil.api.client.render.framebuffer.FramebufferManager;
@@ -112,18 +114,18 @@ public class FramebufferFileEditor implements ResourceFileEditor<FramebufferReso
                 AdvancedFbo fbo = framebufferManager.getFramebuffer(id);
 
                 if (fbo != null) {
-                    int textureId = 0;
+                    AdvancedFboTextureAttachment attachment = null;
                     if (this.attachmentIndex == 0) {
                         if (fbo.isDepthTextureAttachment()) {
-                            textureId = fbo.getDepthTextureAttachment().getId();
+                            attachment = fbo.getDepthTextureAttachment();
                         }
                     } else {
                         if (fbo.isColorTextureAttachment(this.attachmentIndex - 1)) {
-                            textureId = fbo.getColorTextureAttachment(this.attachmentIndex - 1).getId();
+                            attachment = fbo.getColorTextureAttachment(this.attachmentIndex - 1);
                         }
                     }
-                    if (textureId > 0) {
-                        ImGui.image(textureId, boxWidth, boxHeight, 0, 1, 1, 0);
+                    if (attachment != null && attachment.getTextureView() != null) {
+                        ImGuiMC.image(VeilImGuiUtil.getTexture(attachment), boxWidth, boxHeight, 0, 1, 1, 0);
                     }
                 }
             }
@@ -138,7 +140,8 @@ public class FramebufferFileEditor implements ResourceFileEditor<FramebufferReso
                 ImGui.newLine();
 
                 ImGui.text("Attachment Settings:");
-                this.renderAttachmentSettings();
+                int dimension = Math.max(1, (int) Math.max(definitionWidth, definitionHeight));
+                this.renderAttachmentSettings(Integer.SIZE - Integer.numberOfLeadingZeros(dimension));
             }
             ImGui.endChild();
 
@@ -351,11 +354,14 @@ public class FramebufferFileEditor implements ResourceFileEditor<FramebufferReso
         }
     }
 
-    private void renderAttachmentSettings() {
+    private void renderAttachmentSettings(int maxMipLevels) {
         if (ImGui.beginCombo("Type", this.type.getDisplayName())) {
             for (FramebufferAttachmentDefinition.Type type : FramebufferAttachmentDefinition.Type.values()) {
                 if (ImGui.selectable(type.getDisplayName())) {
                     this.type = type;
+                    int maxLevels = type == FramebufferAttachmentDefinition.Type.RENDER_BUFFER ? 1 : maxMipLevels;
+                    this.levels = Math.clamp(this.levels, 1, maxLevels);
+                    this.levelsInput.set(this.levels);
                     this.saveAttachment();
                 }
             }
@@ -392,7 +398,9 @@ public class FramebufferFileEditor implements ResourceFileEditor<FramebufferReso
             ImGui.endCombo();
         }
         ImGui.endDisabled();
-        if (ImGui.sliderInt(this.type == FramebufferAttachmentDefinition.Type.RENDER_BUFFER ? "Samples" : "Mipmaps", this.levelsInput.getData(), 1, VeilRenderSystem.maxSamples())) {
+        if (this.type == FramebufferAttachmentDefinition.Type.RENDER_BUFFER) {
+            ImGui.text("Samples: 1");
+        } else if (ImGui.sliderInt("Mip levels", this.levelsInput.getData(), 1, maxMipLevels)) {
             this.levels = this.levelsInput.get();
             this.saveAttachment();
         }

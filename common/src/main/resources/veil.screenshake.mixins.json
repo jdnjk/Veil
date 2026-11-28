@@ -5,8 +5,8 @@
   "compatibilityLevel": "JAVA_21",
   "plugin": "foundry.veil.VeilMixinPluginImpl",
   "client": [
-    "client.ScreenShakeGameRendererMixin",
-    "client.ScreenShakeLevelRendererMixin"
+    "client.ScreenShakeCameraMixin",
+    "client.ScreenShakeGameRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1

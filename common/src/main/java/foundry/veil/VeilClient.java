@@ -2,8 +2,6 @@ package foundry.veil;
 
 import foundry.veil.api.client.registry.*;
 import foundry.veil.api.client.render.VeilRenderSystem;
-import foundry.veil.api.client.render.rendertype.VeilRenderType;
-import foundry.veil.api.event.VeilRenderLevelStageEvent;
 import foundry.veil.api.quasar.data.ParticleModuleTypeRegistry;
 import foundry.veil.api.quasar.data.QuasarParticles;
 import foundry.veil.api.quasar.registry.EmitterShapeRegistry;
@@ -11,13 +9,13 @@ import foundry.veil.api.quasar.registry.RenderStyleRegistry;
 import foundry.veil.impl.client.imgui.VeilImGuiCompat;
 import foundry.veil.impl.client.render.dynamicbuffer.DynamicBufferManager;
 import foundry.veil.impl.client.render.dynamicbuffer.DynamicBufferShard;
+import foundry.veil.impl.client.render.pipeline.RenderStageDispatcher;
 import foundry.veil.impl.flare.FlareManager;
 import foundry.veil.impl.quasar.QuasarParticleHandler;
 import foundry.veil.impl.resource.VeilResourceManagerImpl;
 import foundry.veil.platform.VeilClientPlatform;
 import foundry.veil.platform.VeilEventPlatform;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.rendertype.RenderType;
 import org.jetbrains.annotations.ApiStatus;
 
 import java.util.ServiceLoader;
@@ -35,6 +33,7 @@ public class VeilClient {
         FlareManager.bootstrap();
 
         VeilEventPlatform.INSTANCE.onFreeNativeResources(() -> {
+            RenderStageDispatcher.free();
             VeilRenderSystem.close();
             RESOURCE_MANAGER.free();
         });
@@ -48,15 +47,11 @@ public class VeilClient {
             VeilImGuiCompat.load();
         }
 
-        // This fixes moving transparent blocks drawing too early
-        VeilEventPlatform.INSTANCE.onVeilRegisterFixedBuffers(registry -> registry.registerFixedBuffer(VeilRenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS, RenderType.translucentMovingBlock()));
-
-        RenderTypeShardRegistry.addGenericShard(renderType -> "main_target".equals(getOutputName(renderType)), new DynamicBufferShard(DynamicBufferManager.MAIN_WRAPPER, () -> Minecraft.getInstance().gameRenderer.mainRenderTarget()));
-        RenderTypeShardRegistry.addGenericShard(renderType -> "translucent_target".equals(getOutputName(renderType)), new DynamicBufferShard("translucent", () -> Minecraft.getInstance().levelRenderer.getTranslucentTarget()));
-        RenderTypeShardRegistry.addGenericShard(renderType -> "particles_target".equals(getOutputName(renderType)), new DynamicBufferShard("particles", () -> Minecraft.getInstance().levelRenderer.getParticlesTarget()));
-        RenderTypeShardRegistry.addGenericShard(renderType -> "weather_target".equals(getOutputName(renderType)), new DynamicBufferShard("weather", () -> Minecraft.getInstance().levelRenderer.getWeatherTarget()));
-        RenderTypeShardRegistry.addGenericShard(renderType -> "clouds_target".equals(getOutputName(renderType)), new DynamicBufferShard("clouds", () -> Minecraft.getInstance().levelRenderer.getCloudsTarget()));
-        RenderTypeShardRegistry.addGenericShard(renderType -> "item_entity_target".equals(getOutputName(renderType)), new DynamicBufferShard("item_entity", () -> Minecraft.getInstance().levelRenderer.getItemEntityTarget()));
+        // Minecraft 26.3 renders every level render type into the main target (the fabulous translucent, particle,
+        // weather, cloud and item entity targets were replaced by order-independent transparency), so only the main
+        // dynamic buffer wrapper is left. Outline render types draw into the entity outline target instead.
+        DynamicBufferShard mainShard = new DynamicBufferShard(DynamicBufferManager.MAIN_WRAPPER, () -> Minecraft.getInstance().gameRenderer.mainRenderTarget());
+        RenderTypeShardRegistry.addGenericShard(renderType -> !renderType.isOutline(), RenderTypeShardRegistry.Shard.of(mainShard::setupRenderState, mainShard::clearRenderState));
 
         PostPipelineStageRegistry.bootstrap();
         LightTypeRegistry.bootstrap();
@@ -68,10 +63,6 @@ public class VeilClient {
         ParticleModuleTypeRegistry.bootstrap();
         PropertyRegistry.bootstrap();
         PropertyModifierRegistry.bootstrap();
-    }
-
-    private static String getOutputName(RenderType.CompositeRenderType renderType) {
-        return VeilRenderType.getName(VeilRenderType.getShards(renderType).outputState());
     }
 
     public static VeilClientPlatform clientPlatform() {

@@ -1,6 +1,5 @@
 package foundry.veil.api.quasar.fx;
 
-import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -213,9 +212,12 @@ public class Line {
         return curveMode.curveFunction.apply(points, frequency);
     }
 
+    /**
+     * Renders this line into the specified consumer. Lines are double-sided: since 26.3 face culling is part of the
+     * immutable render pipeline, so the consumer must come from a render type that has culling disabled.
+     */
     public void render(PoseStack stack, VertexConsumer consumer, int light) {
         stack.pushPose();
-        RenderSystem.disableCull();
         Vec3[] curvePoints = setupCurvePoints();
         Vector3f[][] corners = new Vector3f[curvePoints.length][2];
         for (int i = 0; i < curvePoints.length; i++) {
@@ -240,7 +242,6 @@ public class Line {
             corners[i / frequency][1] = bottomOffset;
         }
         renderPoints(stack, consumer, light, corners, color);
-        RenderSystem.enableCull();
         stack.popPose();
     }
 

@@ -8,21 +8,25 @@ import foundry.veil.api.client.render.MatrixStack;
 import foundry.veil.api.client.render.VeilRenderBridge;
 import foundry.veil.impl.client.necromancer.render.NecromancerRenderDispatcher;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
-import net.minecraft.resources.Identifier;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.world.entity.Entity;
 
 import java.util.List;
 
 /**
- * A renderer for a necromancer entity.
+ * <p>A renderer for a necromancer entity.</p>
+ *
+ * <p>Since 26.3 entity renderers extract a render state and then submit it. Necromancer skins cannot be expressed as
+ * vanilla submit nodes, so {@link #submit} queues the skins into the batched {@link NecromancerRenderer}, which draws
+ * them after the solid features of the level have been rendered.</p>
  *
  * @param <P> The entity to render
  * @param <S> The skeleton for the entity
  */
-public abstract class NecromancerEntityRenderer<P extends Entity & SkeletonParent<P, S>, S extends Skeleton> extends EntityRenderer<P> {
+public abstract class NecromancerEntityRenderer<P extends Entity & SkeletonParent<P, S>, S extends Skeleton> extends EntityRenderer<P, NecromancerEntityRenderState<P, S>> {
 
     private final List<NecromancerEntityRenderLayer<P, S>> layers;
 
@@ -70,10 +74,26 @@ public abstract class NecromancerEntityRenderer<P extends Entity & SkeletonParen
     public abstract Animator<P, S> createAnimator(P parent, S skeleton);
 
     @Override
-    public void render(P parent, float entityYaw, float partialTick, PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
-        NecromancerRenderer renderer = NecromancerRenderDispatcher.getRenderer();
-        this.render(parent, renderer, VeilRenderBridge.create(poseStack), packedLight, partialTick);
-        super.render(parent, entityYaw, partialTick, poseStack, renderer, packedLight);
+    public NecromancerEntityRenderState<P, S> createRenderState() {
+        return new NecromancerEntityRenderState<>();
+    }
+
+    @Override
+    public void extractRenderState(P entity, NecromancerEntityRenderState<P, S> state, float partialTicks) {
+        super.extractRenderState(entity, state, partialTicks);
+        state.entity = entity;
+        state.skeleton = entity.getSkeleton();
+        state.partialTicks = partialTicks;
+    }
+
+    @Override
+    public void submit(NecromancerEntityRenderState<P, S> state, PoseStack poseStack, SubmitNodeCollector submitNodeCollector, CameraRenderState camera) {
+        P parent = state.entity;
+        if (parent != null) {
+            NecromancerRenderer renderer = NecromancerRenderDispatcher.getRenderer();
+            this.render(parent, renderer, VeilRenderBridge.create(poseStack), state.lightCoords, state.partialTicks);
+        }
+        super.submit(state, poseStack, submitNodeCollector, camera);
     }
 
     /**
@@ -97,10 +117,5 @@ public abstract class NecromancerEntityRenderer<P extends Entity & SkeletonParen
             layer.render(parent, skeleton, renderer, matrixStack, packedLight, partialTicks);
         }
         matrixStack.matrixPop();
-    }
-
-    @Override
-    public Identifier getTextureLocation(P entity) {
-        throw new UnsupportedOperationException();
     }
 }

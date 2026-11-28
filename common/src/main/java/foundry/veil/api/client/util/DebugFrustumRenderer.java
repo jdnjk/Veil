@@ -48,10 +48,12 @@ public class DebugFrustumRenderer {
 
         consumer.addVertex(pos0.x(), pos0.y(), pos0.z())
                 .setColor(red, green, blue, alpha)
-                .setNormal(norm.x(), norm.y(), norm.z());
+                .setNormal(norm.x(), norm.y(), norm.z())
+                .setLineWidth(DebugRenderHelper.LINE_WIDTH);
         consumer.addVertex(pos1.x(), pos1.y(), pos1.z())
                 .setColor(red, green, blue, alpha)
-                .setNormal(norm.x(), norm.y(), norm.z());
+                .setNormal(norm.x(), norm.y(), norm.z())
+                .setLineWidth(DebugRenderHelper.LINE_WIDTH);
     }
 
     public static void renderFrustum(@NotNull CachedBufferSource source,

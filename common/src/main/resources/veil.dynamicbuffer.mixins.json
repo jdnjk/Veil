@@ -5,8 +5,7 @@
   "compatibilityLevel": "JAVA_21",
   "plugin": "foundry.veil.VeilMixinPluginImpl",
   "client": [
-    "accessor.DynamicBufferGameRendererAccessor",
-    "client.DynamicBufferLevelRendererMixin"
+    "client.DynamicBufferGameRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1

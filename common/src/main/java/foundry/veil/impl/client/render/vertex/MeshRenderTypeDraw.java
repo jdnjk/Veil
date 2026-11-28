@@ -8,6 +8,7 @@ import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
 import foundry.veil.api.client.render.framebuffer.FramebufferStack;
+import foundry.veil.api.client.registry.RenderTypeShardRegistry;
 import foundry.veil.api.client.render.rendertype.VeilRenderType;
 import foundry.veil.api.client.render.shader.program.ShaderProgram;
 import foundry.veil.api.client.render.shader.texture.ShaderTextureSource;
@@ -31,11 +32,25 @@ public final class MeshRenderTypeDraw {
 
     private MeshRenderTypeDraw() {}
 
-    public static void draw(VertexArray mesh, RenderType type, @Nullable Consumer<ShaderProgram> uniforms, Consumer<RenderPass> draw) {
+    @FunctionalInterface
+    public interface MeshDraw {
+        void draw(RenderPass pass, boolean tessellated);
+    }
+
+    public static void draw(VertexArray mesh, RenderType type, @Nullable Consumer<ShaderProgram> uniforms, MeshDraw draw) {
         for (RenderType layer : VeilRenderType.getLayers(type)) drawLayer(mesh, layer, uniforms, draw);
     }
 
-    public static void drawLayer(VertexArray mesh, RenderType layer, @Nullable Consumer<ShaderProgram> uniforms, Consumer<RenderPass> draw) {
+    public static void drawLayer(VertexArray mesh, RenderType layer, @Nullable Consumer<ShaderProgram> uniforms, MeshDraw draw) {
+        RenderTypeShardRegistry.setupRenderState(layer);
+        try {
+            drawScoped(mesh, layer, uniforms, draw);
+        } finally {
+            RenderTypeShardRegistry.clearRenderState(layer);
+        }
+    }
+
+    private static void drawScoped(VertexArray mesh, RenderType layer, @Nullable Consumer<ShaderProgram> uniforms, MeshDraw draw) {
         ShaderProgram shader = VeilRenderType.getShader(layer);
         if (shader == null && VeilRenderType.usesVeilShader(layer)) return; // Unavailable during reload, not a vanilla shader.
         var target = FramebufferStack.getDrawFramebuffer();
@@ -52,7 +67,7 @@ public final class MeshRenderTypeDraw {
             }
             shader.setDefaultUniforms(topology);
             if (uniforms != null) uniforms.accept(shader);
-            shader.prepareDraw(ShaderTextureSource.GLOBAL_CONTEXT, colors, topology, bindings, state);
+            shader.prepareDraw(ShaderTextureSource.GLOBAL_CONTEXT, colors, topology, bindings, state, VeilRenderType.getPatchVertices(layer));
         }
         var vanillaPipeline = shader == null ? RenderSystem.getCompiledPipeline(
                 variant(state, bindings, topology, colors, hasDepth, false)) : null;
@@ -73,7 +88,7 @@ public final class MeshRenderTypeDraw {
             }
             var scissor = prepared.scissorState();
             if (scissor.enabled()) pass.enableScissor(scissor.x(), scissor.y(), scissor.width(), scissor.height());
-            draw.accept(pass);
+            draw.draw(pass, shader != null && shader.hasTesselation());
         }
     }
 

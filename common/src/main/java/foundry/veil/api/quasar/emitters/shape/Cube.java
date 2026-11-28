@@ -2,7 +2,7 @@ package foundry.veil.api.quasar.emitters.shape;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.minecraft.client.renderer.LevelRenderer;
+import foundry.veil.api.client.util.DebugRenderHelper;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.phys.AABB;
 import org.joml.*;
@@ -40,12 +40,12 @@ public class Cube implements EmitterShape {
     public void renderShape(PoseStack stack, VertexConsumer consumer, Vector3fc dimensions, Vector3fc rotation) {
         stack.pushPose();
 
-        stack.mulPose(new Quaternionf().rotationXYZ((float) Math.toRadians(rotation.x()), (float) Math.toRadians(rotation.y()), (float) Math.toRadians(rotation.z())));
+        stack.rotate(new Quaternionf().rotationXYZ((float) Math.toRadians(rotation.x()), (float) Math.toRadians(rotation.y()), (float) Math.toRadians(rotation.z())));
 
         float x = dimensions.x() * 0.5f;
         float y = dimensions.y() * 0.5f;
         float z = dimensions.z() * 0.5f;
-        LevelRenderer.renderLineBox(stack, consumer, new AABB(-x, -y, -z, x, y, z), 0.15f, 0.15f, 1, 1);
+        DebugRenderHelper.renderBox(stack, consumer, new AABB(-x, -y, -z, x, y, z), 0.15f, 0.15f, 1, 1);
 
         stack.popPose();
     }

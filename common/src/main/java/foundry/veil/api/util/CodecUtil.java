@@ -160,11 +160,11 @@ public class CodecUtil {
                         name -> Identifier.read(Veil.MODID + ":" + name.toLowerCase(Locale.ROOT)),
                         Identifier::toString)
                 .flatXmap(
-                        loc -> Optional.ofNullable(registry.get(loc))
+                        loc -> registry.getOptional(loc)
                                 .map(DataResult::success)
                                 .orElseGet(() -> DataResult.error(() -> "Unknown registry key in " + registry.key() + ": " + loc)),
                         object -> registry.getResourceKey(object)
-                                .map(ResourceKey::location)
+                                .map(ResourceKey::identifier)
                                 .map(DataResult::success)
                                 .orElseGet(() -> DataResult.error(() -> "Unknown registry element in " + registry.key() + ":" + object)));
 

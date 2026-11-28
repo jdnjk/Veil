@@ -16,7 +16,8 @@ import org.jetbrains.annotations.ApiStatus;
 @ApiStatus.Internal
 public final class VeilImGuiCompat {
 
-    public static final KeyMapping EDITOR_KEY = new KeyMapping("key.veil.editor", InputConstants.KEY_F6, "key.categories.veil");
+    public static final KeyMapping.Category KEY_CATEGORY = new KeyMapping.Category(Veil.veilPath("veil"));
+    public static final KeyMapping EDITOR_KEY = new KeyMapping("key.veil.editor", InputConstants.KEY_F6, KEY_CATEGORY);
 
     private VeilImGuiCompat() {
     }

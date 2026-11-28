@@ -5,9 +5,12 @@
   "compatibilityLevel": "JAVA_21",
   "plugin": "foundry.veil.VeilMixinPluginImpl",
   "client": [
+    "accessor.CameraAccessor",
     "accessor.GameRendererAccessor",
     "accessor.LevelRendererAccessor",
-    "client.FrustumMixin"
+    "accessor.LevelExtractorAccessor",
+    "accessor.ViewAreaAccessor",
+    "client.PerspectiveLevelRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1

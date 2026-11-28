@@ -25,7 +25,7 @@ public record TextureResource(VeilResourceInfo resourceInfo) implements VeilReso
     @Override
     public void render(boolean dragging, boolean fullName) {
         float size = ImGui.getTextLineHeight();
-        ImGuiTextureProvider texture = ImGuiMC.getTexture(Minecraft.getInstance().getTextureManager().getTexture(this.resourceInfo.location()));
+        ImGuiTextureProvider texture = VeilImGuiUtil.getTexture(Minecraft.getInstance().getTextureManager().getTexture(this.resourceInfo.location()));
 
         ImGui.pushStyleColor(ImGuiCol.Text, this.resourceInfo.isStatic() ? 0xFFAAAAAA : 0xFFFFFFFF);
         if (dragging) {

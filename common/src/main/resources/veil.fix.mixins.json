@@ -8,7 +8,7 @@
     "MemUtilMixin"
   ],
   "client": [
-    "NativeImageMixin", "WindowMixin"
+    "NativeImageMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -1,21 +1,26 @@
 package foundry.veil.api.client.imgui;
 
 
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import foundry.imgui.api.ImGuiMC;
+import foundry.imgui.api.ImGuiTextureProvider;
 import foundry.veil.Veil;
-import foundry.veil.api.client.editor.EditorManager;
 import foundry.veil.api.client.render.framebuffer.AdvancedFbo;
 import foundry.veil.impl.client.imgui.AdvancedFboImGuiAreaImpl;
+import foundry.veil.impl.client.imgui.ImGuiTextureViewWrapper;
 import imgui.ImFont;
 import imgui.ImGui;
 import imgui.ImVec4;
 import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiStyleVar;
 import net.minecraft.client.StringSplitter;
+import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.Style;
 import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.function.Consumer;
 
@@ -152,16 +157,54 @@ public class VeilImGuiUtil {
      * @param width    The width of the area
      * @param height   The height of the area
      * @param renderer The renderer inside the area
-     * @return A texture ID that can be displayed in ImGui
+     * @return A texture that can be displayed in ImGui with {@link ImGuiMC#image(ImGuiTextureProvider, float, float)}
      */
-    public static int renderArea(int width, int height, Consumer<AdvancedFbo> renderer) {
+    public static ImGuiTextureProvider renderArea(int width, int height, Consumer<AdvancedFbo> renderer) {
         ImVec4 colors = ImGui.getStyle().getColors()[ImGuiCol.FrameBg];
         AdvancedFbo fbo = AdvancedFboImGuiAreaImpl.allocate(width, height);
-        fbo.bind(true);
         fbo.clear(colors.x, colors.y, colors.z, colors.w, fbo.getClearMask());
+        fbo.bind(true);
         renderer.accept(fbo);
         AdvancedFbo.unbind();
-        return fbo.getColorTextureAttachment(0).getId();
+        return getTexture(fbo.getColorTextureAttachment(0));
+    }
+
+    /**
+     * Retrieves an ImGui texture for an arbitrary RenderPearl texture view. This works on every render backend.
+     *
+     * @param view The view to display
+     * @return A texture that can be passed into the ImGuiMC image functions
+     * @since 4.0.0
+     */
+    public static ImGuiTextureProvider getTexture(GpuTextureView view) {
+        return getTexture(view, null);
+    }
+
+    /**
+     * Retrieves an ImGui texture for an arbitrary RenderPearl texture view. This works on every render backend.
+     *
+     * @param view    The view to display
+     * @param sampler The sampler to use or <code>null</code> to use the default nearest sampler
+     * @return A texture that can be passed into the ImGuiMC image functions
+     * @since 4.0.0
+     */
+    public static ImGuiTextureProvider getTexture(GpuTextureView view, @Nullable GpuSampler sampler) {
+        return getTexture(new ImGuiTextureViewWrapper(view, sampler));
+    }
+
+    /**
+     * Retrieves an ImGui texture for a Minecraft texture object.
+     * <p>
+     * This should be used instead of <code>ImGuiMC.getTexture</code>, since the ImGuiMC overloads reference
+     * texture classes that no longer exist in 26.3. ImGuiMC mixes {@link ImGuiTextureProvider} into every
+     * {@link AbstractTexture}, so this is equivalent to <code>ImGuiMC.getTexture(AbstractTexture)</code>.
+     *
+     * @param texture The texture to display
+     * @return A texture that can be passed into the ImGuiMC image functions
+     * @since 4.0.0
+     */
+    public static ImGuiTextureProvider getTexture(AbstractTexture texture) {
+        return (ImGuiTextureProvider) (Object) texture;
     }
 
     /**
@@ -194,7 +237,7 @@ public class VeilImGuiUtil {
     @ApiStatus.ScheduledForRemoval(inVersion = "5.0.0")
     @Deprecated
     public static ImFont getStyleFont(Style style) {
-        return ImGuiMC.getFont(Style.DEFAULT_FONT.equals(style.getFont()) ? EditorManager.DEFAULT_FONT : style.getFont(), style.isBold(), style.isItalic());
+        return ImGuiMC.getStyleFont(style);
     }
 
     /**

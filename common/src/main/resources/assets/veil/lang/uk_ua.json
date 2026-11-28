@@ -1,6 +1,7 @@
 {
   "key.veil.editor": "Вмк/Вимк Редактор",
   "key.categories.veil": "Veil",
+  "key.category.veil.veil": "Veil",
   "veil.deferred.unsupported.title": "\"Відкладений Рендерер\" Не підтримується",
   "veil.deferred.unsupported.sodium_desc": "\"Відкладений Рендерер\" не підтримує Sodium",
   "veil.deferred.unsupported.fabulous_desc": "\"Відкладений Рендерер\" не підтримує Казкову графіку",

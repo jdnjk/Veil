@@ -34,7 +34,7 @@ public class SizedShaderBlockImpl<T> extends ShaderBlockImpl<T> {
                 this.upload.clear();
             }
             if (this.buffer == null || this.buffer.size() != this.upload.capacity()) {
-                GpuBuffer next = RenderSystem.getDevice().createBuffer(() -> "Veil shader block", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST, this.upload);
+                GpuBuffer next = RenderSystem.getDevice().createBuffer(() -> "Veil shader block", this.bufferUsage() | GpuBuffer.USAGE_COPY_DST, this.upload);
                 if (this.buffer != null) this.buffer.close();
                 this.buffer = next;
             } else {

@@ -14,6 +14,7 @@ import foundry.veil.api.client.render.ext.VeilDebug;
 import foundry.veil.api.client.render.ext.VeilMultiBind;
 import foundry.veil.api.client.render.framebuffer.AdvancedFbo;
 import foundry.veil.api.client.render.framebuffer.FramebufferAttachmentDefinition;
+import foundry.veil.api.client.render.gpu.ComputePipeline;
 import foundry.veil.api.client.render.framebuffer.FramebufferDefinition;
 import foundry.veil.api.client.render.framebuffer.FramebufferManager;
 import foundry.veil.api.client.render.framebuffer.FramebufferStack;
@@ -36,6 +37,8 @@ import foundry.veil.ext.LevelRendererExtension;
 import foundry.veil.ext.TextureManagerExtension;
 import foundry.veil.impl.client.imgui.AdvancedFboImGuiAreaImpl;
 import foundry.veil.impl.client.necromancer.render.NecromancerRenderDispatcher;
+import foundry.veil.impl.client.render.gpu.NativeComputePipeline;
+import foundry.veil.impl.client.render.gpu.ExtendedGraphicsPipeline;
 import foundry.veil.impl.client.render.light.VoxelShadowGrid;
 import foundry.veil.impl.client.render.pipeline.VeilBloomRenderer;
 import foundry.veil.impl.client.render.pipeline.VeilShaderBlockState;
@@ -46,7 +49,6 @@ import net.minecraft.util.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.resources.Identifier;
-import net.minecraft.server.packs.resources.ReloadableResourceManager;
 import net.minecraft.util.profiling.ProfilerFiller;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
@@ -84,7 +86,6 @@ public final class VeilRenderSystem {
     private static final VeilShaderBlockState UNIFORM_BLOCK_STATE = new VeilShaderBlockState();
     private static final VeilShaderBufferCache SHADER_BUFFER_CACHE = new VeilShaderBufferCache();
 
-    private static final BooleanSupplier TESSELLATION_SUPPORTED = glCapability(caps -> caps.OpenGL40 || caps.GL_ARB_tessellation_shader);
     private static final BooleanSupplier COMPUTE_SUPPORTED = glCapability(caps -> caps.OpenGL43 || caps.GL_ARB_compute_shader);
     private static final BooleanSupplier ATOMIC_COUNTER_SUPPORTED = glCapability(caps -> caps.OpenGL42 || caps.GL_ARB_shader_atomic_counters);
     private static final BooleanSupplier TRANSFORM_FEEDBACK_SUPPORTED = glCapability(caps -> caps.OpenGL40 || caps.GL_ARB_transform_feedback3);
@@ -101,8 +102,6 @@ public final class VeilRenderSystem {
     private static final BooleanSupplier TEXTURE_CUBE_MAP_SEAMLESS_SUPPORTED = glCapability(caps -> caps.GL_ARB_seamless_cubemap_per_texture);
     private static final BooleanSupplier TEXTURE_CUBE_MAP_ARRAY_SUPPORTED = glCapability(caps -> caps.OpenGL40 || caps.GL_ARB_texture_cube_map_array);
     private static final BooleanSupplier NV_DRAW_TEXTURE_SUPPORTED = glCapability(caps -> caps.GL_NV_draw_texture);
-    private static final BooleanSupplier DRAW_INDIRECT_SUPPORTED = glCapability(caps -> caps.OpenGL40 || caps.GL_ARB_draw_indirect);
-    private static final BooleanSupplier MULTI_DRAW_INDIRECT_SUPPORTED = glCapability(caps -> caps.OpenGL43 || caps.GL_ARB_multi_draw_indirect);
     private static final BooleanSupplier GPU_SHADER_FLOAT_64BIT_SUPPORTED = glCapability(caps -> caps.OpenGL40 || caps.GL_ARB_gpu_shader_fp64);
     private static final BooleanSupplier GPU_SHADER_INT_64BIT_SUPPORTED = glCapability(caps -> caps.GL_ARB_gpu_shader_int64);
     private static final BooleanSupplier VERTEX_ATTRIB_64BIT_SUPPORTED = glCapability(caps -> caps.OpenGL41 || caps.GL_ARB_vertex_attrib_64bit);
@@ -213,6 +212,7 @@ public final class VeilRenderSystem {
     });
     private static final Supplier<Vector3ic> MAX_COMPUTE_WORK_GROUP_COUNT = Suppliers.memoize(() -> {
         RenderSystem.assertOnRenderThread();
+        if (!isOpenGl()) return NativeComputePipeline.vulkanWorkGroupCount();
         if (!COMPUTE_SUPPORTED.getAsBoolean()) {
             return new Vector3i();
         }
@@ -224,6 +224,7 @@ public final class VeilRenderSystem {
     });
     private static final Supplier<Vector3ic> MAX_COMPUTE_WORK_GROUP_SIZE = Suppliers.memoize(() -> {
         RenderSystem.assertOnRenderThread();
+        if (!isOpenGl()) return NativeComputePipeline.vulkanWorkGroupSize();
         if (!COMPUTE_SUPPORTED.getAsBoolean()) {
             return new Vector3i();
         }
@@ -479,14 +480,14 @@ public final class VeilRenderSystem {
      * @see 3.1.0
      */
     public static boolean tessellationSupported() {
-        return TESSELLATION_SUPPORTED.getAsBoolean();
+        return ExtendedGraphicsPipeline.isSupported(true);
     }
 
     /**
      * @return Whether compute shaders are supported
      */
     public static boolean computeSupported() {
-        return COMPUTE_SUPPORTED.getAsBoolean();
+        return ComputePipeline.isSupported();
     }
 
     /**
@@ -546,10 +547,10 @@ public final class VeilRenderSystem {
     }
 
     /**
-     * @return Whether {@link ARBShaderStorageBufferObject} is supported
+     * @return Whether compute shaders can use storage buffer bindings
      */
     public static boolean shaderStorageBufferSupported() {
-        return SHADER_STORAGE_BLOCK_SUPPORTED.getAsBoolean();
+        return ComputePipeline.isSupported();
     }
 
     /**
@@ -596,17 +597,19 @@ public final class VeilRenderSystem {
     }
 
     /**
-     * @return Whether {@link ARBDrawIndirect} is supported
+     * @return Whether the active backend supports indirect draws
      */
     public static boolean drawIndirectSupported() {
-        return DRAW_INDIRECT_SUPPORTED.getAsBoolean();
+        var device = RenderSystem.tryGetDevice();
+        return device != null && device.getDeviceInfo().features().drawIndirect();
     }
 
     /**
-     * @return Whether {@link ARBMultiDrawIndirect} is supported
+     * @return Whether the active backend supports batching indirect draws
      */
     public static boolean multiDrawIndirectSupported() {
-        return MULTI_DRAW_INDIRECT_SUPPORTED.getAsBoolean();
+        var device = RenderSystem.tryGetDevice();
+        return device != null && device.getDeviceInfo().features().multiDrawIndirect();
     }
 
     /**
@@ -783,52 +786,52 @@ public final class VeilRenderSystem {
     }
 
     /**
-     * @return The GL maximum number of work groups in the X
+     * @return The maximum number of work groups in X
      */
     public static int maxComputeWorkGroupCountX() {
-        return MAX_COMPUTE_WORK_GROUP_COUNT.get().y();
+        return MAX_COMPUTE_WORK_GROUP_COUNT.get().x();
     }
 
     /**
-     * @return The GL maximum number of work groups in the Y
+     * @return The maximum number of work groups in Y
      */
     public static int maxComputeWorkGroupCountY() {
         return MAX_COMPUTE_WORK_GROUP_COUNT.get().y();
     }
 
     /**
-     * @return The GL maximum number of work groups in the Z
+     * @return The maximum number of work groups in Z
      */
     public static int maxComputeWorkGroupCountZ() {
-        return MAX_COMPUTE_WORK_GROUP_COUNT.get().y();
+        return MAX_COMPUTE_WORK_GROUP_COUNT.get().z();
     }
 
     /**
-     * @return The GL maximum number of local work groups in the X
+     * @return The maximum local work-group size in X
      */
     public static int maxComputeWorkGroupSizeX() {
-        return MAX_COMPUTE_WORK_GROUP_SIZE.get().y();
+        return MAX_COMPUTE_WORK_GROUP_SIZE.get().x();
     }
 
     /**
-     * @return The GL maximum number of local work groups in the Y
+     * @return The maximum local work-group size in Y
      */
     public static int maxComputeWorkGroupSizeY() {
         return MAX_COMPUTE_WORK_GROUP_SIZE.get().y();
     }
 
     /**
-     * @return The GL maximum number of local work groups in the Z
+     * @return The maximum local work-group size in Z
      */
     public static int maxComputeWorkGroupSizeZ() {
-        return MAX_COMPUTE_WORK_GROUP_SIZE.get().y();
+        return MAX_COMPUTE_WORK_GROUP_SIZE.get().z();
     }
 
     /**
-     * @return The GL maximum number of total compute shader invocations
+     * @return The maximum number of invocations per compute work group
      */
     public static int maxComputeWorkGroupInvocations() {
-        return MAX_COMPUTE_WORK_GROUP_INVOCATIONS.getAsInt();
+        return isOpenGl() ? MAX_COMPUTE_WORK_GROUP_INVOCATIONS.getAsInt() : NativeComputePipeline.vulkanWorkGroupInvocations();
     }
 
     /**
@@ -1076,17 +1079,11 @@ public final class VeilRenderSystem {
             ERRORED_SHADERS.clear();
         });
         VeilEventPlatform.INSTANCE.onVeilRenderLevelStage((stage, levelRenderer, bufferSource, matrixStack, frustumMatrix, projectionMatrix, renderTick, deltaTracker, camera, frustum) -> {
-            if (stage == VeilRenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS) {
-                NecromancerRenderDispatcher.begin();
-            } else if (stage == VeilRenderLevelStageEvent.Stage.AFTER_ENTITIES) {
+            if (stage == VeilRenderLevelStageEvent.Stage.AFTER_ENTITIES) {
                 NecromancerRenderDispatcher.end();
             }
         });
         VeilEventPlatform.INSTANCE.onVeilDynamicBuffersChanged(change -> {
-            if (SodiumCompat.INSTANCE != null) {
-                SodiumCompat.INSTANCE.setActiveBuffers(change.enabledBuffersMask());
-            }
-
             // This rebuild all chunks in view without clearing them if normals need to be corrected
             if (change.hasChanged(DynamicBufferType.NORMAL)) {
                 rebuildChunks();
@@ -1100,13 +1097,8 @@ public final class VeilRenderSystem {
 
     @ApiStatus.Internal
     public static void init() {
-        Minecraft client = Minecraft.getInstance();
-        if (!(client.getResourceManager() instanceof ReloadableResourceManager resourceManager)) {
-            throw new IllegalStateException("Client resource manager is " + client.getResourceManager().getClass());
-        }
-
-        Window window = client.getWindow();
-        renderer = new VeilRenderer(resourceManager, window);
+        Window window = Minecraft.getInstance().getWindow();
+        renderer = new VeilRenderer(window);
         if (isOpenGl()) emptySamplers = MemoryUtil.memCallocInt(maxCombinedTextureUnits());
     }
 

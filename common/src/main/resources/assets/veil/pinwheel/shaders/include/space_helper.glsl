@@ -1,5 +1,21 @@
 #veil:buffer veil:camera VeilCamera
 
+float veil_clipDepth(float sampleDepth) {
+#ifdef VEIL_DEPTH_ZERO_TO_ONE
+    return sampleDepth;
+#else
+    return sampleDepth * 2.0 - 1.0;
+#endif
+}
+
+float veil_deviceDepth(float clipDepth) {
+#ifdef VEIL_DEPTH_ZERO_TO_ONE
+    return clipDepth;
+#else
+    return clipDepth * 0.5 + 0.5;
+#endif
+}
+
 float getFov() {
     return 2.0 * atan(1.0 / VeilCamera.ProjMat[1][1]);
 }
@@ -28,7 +44,7 @@ vec3 worldToScreenSpace(vec4 pos) {
     vec4 viewSpacePos = VeilCamera.ViewMat * (pos - vec4(VeilCamera.CameraPosition, 0.0));
     vec4 clipSpace = VeilCamera.ProjMat * (viewSpacePos / viewSpacePos.w);
     clipSpace.xyz /= clipSpace.w;
-    return vec3((clipSpace.xy + vec2(1.0)) / 2.0, clipSpace.z);
+    return vec3(clipSpace.xy * 0.5 + 0.5, veil_deviceDepth(clipSpace.z));
 }
 
 #define worldToViewSpacePosition(pos) worldToViewSpace(vec4(pos, 1.0)).xyz
@@ -57,7 +73,7 @@ vec4 viewToClipSpace(vec4 pos) {
 vec3 viewToScreenSpace(vec4 pos) {
     vec4 clipSpace = VeilCamera.ProjMat * pos;
     clipSpace.xyz /= clipSpace.w;
-    return vec3((clipSpace.xy + vec2(1.0)) / 2.0, clipSpace.z);
+    return vec3(clipSpace.xy * 0.5 + 0.5, veil_deviceDepth(clipSpace.z));
 }
 
 #define viewToWorldSpacePosition(pos) viewToWorldSpace(vec4(pos, 1.0)).xyz
@@ -85,7 +101,7 @@ vec4 clipToViewSpace(vec4 pos) {
 
 vec3 clipToScreenSpace(vec4 pos) {
     pos.xyz /= pos.w;
-    return vec3((pos.xy + vec2(1.0)) / 2.0, pos.z);
+    return vec3(pos.xy * 0.5 + 0.5, veil_deviceDepth(pos.z));
 }
 
 #define clipToWorldSpacePosition(pos) clipToWorldSpace(vec4(pos, 1.0)).xyz
@@ -99,42 +115,37 @@ vec3 clipToScreenSpace(vec4 pos) {
 
 // Screen Space
 
-vec4 screenToWorldSpace(vec3 pos) {
-    vec4 viewSpacePos = VeilCamera.IProjMat * (vec4(pos.xy, pos.z, 1.0) * 2.0 - 1.0);
-    return vec4(VeilCamera.CameraPosition, 0.0) + VeilCamera.IViewMat * (viewSpacePos / viewSpacePos.w);
-}
-
-vec4 screenToLocalSpace(vec3 pos) {
-    vec4 viewSpacePos = VeilCamera.IProjMat * (vec4(pos.xy, pos.z, 1.0) * 2.0 - 1.0);
-    return VeilCamera.IViewMat * (viewSpacePos / viewSpacePos.w);
+vec4 screenToClipSpace(vec3 pos) {
+    return vec4(pos.xy * 2.0 - 1.0, veil_clipDepth(pos.z), 1.0);
 }
 
 vec4 screenToViewSpace(vec3 pos) {
-    vec4 viewSpacePos = VeilCamera.IProjMat * (vec4(pos.xy, pos.z, 1.0) * 2.0 - 1.0);
+    vec4 viewSpacePos = VeilCamera.IProjMat * screenToClipSpace(pos);
     return viewSpacePos / viewSpacePos.w;
 }
 
-vec4 screenToClipSpace(vec3 pos) {
-    return vec4(pos.xy, pos.z, 1.0) * 2.0 - 1.0;
+vec4 screenToWorldSpace(vec3 pos) {
+    return viewToWorldSpace(screenToViewSpace(pos));
+}
+
+vec4 screenToLocalSpace(vec3 pos) {
+    return viewToLocalSpace(screenToViewSpace(pos));
 }
 
 vec4 screenToWorldSpace(vec2 uv, float depth) {
-    vec4 viewSpacePos = VeilCamera.IProjMat * (vec4(uv, depth, 1.0) * 2.0 - 1.0);
-    return vec4(VeilCamera.CameraPosition, 0.0) + VeilCamera.IViewMat * (viewSpacePos / viewSpacePos.w);
+    return screenToWorldSpace(vec3(uv, depth));
 }
 
 vec4 screenToLocalSpace(vec2 uv, float depth) {
-    vec4 viewSpacePos = VeilCamera.IProjMat * (vec4(uv, depth, 1.0) * 2.0 - 1.0);
-    return VeilCamera.IViewMat * (viewSpacePos / viewSpacePos.w);
+    return screenToLocalSpace(vec3(uv, depth));
 }
 
 vec4 screenToViewSpace(vec2 uv, float depth) {
-    vec4 viewSpacePos = VeilCamera.IProjMat * (vec4(uv, depth, 1.0) * 2.0 - 1.0);
-    return viewSpacePos / viewSpacePos.w;
+    return screenToViewSpace(vec3(uv, depth));
 }
 
 vec4 screenToClipSpace(vec2 uv, float depth) {
-    return vec4(uv, depth, 1.0) * 2.0 - 1.0;
+    return screenToClipSpace(vec3(uv, depth));
 }
 
 // Space Util
@@ -144,6 +155,6 @@ vec3 viewDirFromUv(vec2 uv) {
 }
 
 float depthSampleToWorldDepth(float depthSample) {
-    float f = depthSample * 2.0 - 1.0;
-    return 2.0 * VeilCamera.NearPlane * VeilCamera.FarPlane / (VeilCamera.FarPlane + VeilCamera.NearPlane - f * (VeilCamera.FarPlane - VeilCamera.NearPlane));
+    vec4 position = VeilCamera.IProjMat * vec4(0.0, 0.0, veil_clipDepth(depthSample), 1.0);
+    return -position.z / position.w;
 }

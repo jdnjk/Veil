@@ -9,6 +9,7 @@ import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
 import foundry.veil.api.client.render.VeilRenderSystem;
+import foundry.veil.api.client.render.gpu.ComputePipeline;
 import foundry.veil.api.client.render.shader.ShaderFeature;
 import foundry.veil.api.client.render.shader.compiler.CompiledShader;
 import foundry.veil.api.client.render.shader.texture.ShaderTextureSource;
@@ -62,11 +63,27 @@ public interface ShaderProgram extends NativeResource, UniformAccess, TextureUni
     void prepareDraw(@Nullable ShaderTextureSource.Context context, List<GpuFormat> colorFormats,
                      PrimitiveTopology topology, List<VertexFormat> bindings, RenderPipeline renderState);
 
+    /** Prepares a draw with an explicit number of tessellation control points, or zero for the program default. */
+    void prepareDraw(@Nullable ShaderTextureSource.Context context, List<GpuFormat> colorFormats,
+                     PrimitiveTopology topology, List<VertexFormat> bindings, RenderPipeline renderState, int patchVertices);
+
     /** Binds the prepared pipeline and resources into this pass. */
     void bind(RenderPass pass);
 
     /** Takes the prepared resources for deferred execution during this frame, before the program is reloaded or freed. */
     PreparedDraw takePreparedDraw();
+
+    /** Binds a borrowed buffer slice to a named storage block. */
+    void setStorageBlock(CharSequence name, @Nullable GpuBufferSlice slice);
+
+    /** Binds a borrowed storage image to a named shader resource. */
+    void setStorageImage(CharSequence name, @Nullable ComputePipeline.Image image);
+
+    /** Dispatches the compute stage outside a render pass. */
+    void dispatchCompute(int groupsX, int groupsY, int groupsZ);
+
+    /** Dispatches the compute stage with GPU-supplied group counts. */
+    void dispatchComputeIndirect(GpuBufferSlice command);
 
     @FunctionalInterface
     interface PreparedDraw {

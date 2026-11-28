@@ -1,6 +1,9 @@
 package foundry.veil.impl.client.editor;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.device.DeviceFeatures;
+import com.mojang.renderpearl.api.device.DeviceInfo;
+import com.mojang.renderpearl.api.device.DeviceLimits;
 import foundry.imgui.api.ImGuiMC;
 import foundry.veil.api.client.editor.SingleWindowInspector;
 import foundry.veil.api.client.imgui.VeilImGuiUtil;
@@ -90,6 +93,60 @@ public class DeviceInfoViewer extends SingleWindowInspector {
         ImGui.popStyleColor();
     }
 
+    private static void info(String label, Object value) {
+        ImGuiMC.component(Component.literal(label + ": ").append(Component.literal(String.valueOf(value)).withStyle(style -> style.withColor(0xFFFFFFFF))));
+    }
+
+    private static void flagInfo(String label, boolean supported) {
+        ImGuiMC.component(Component.literal(label + ": ").append(supported ? YES : NO));
+    }
+
+    /**
+     * Backend-agnostic device information provided by RenderPearl. Works on both OpenGL and Vulkan.
+     */
+    private void renderDevice() {
+        DeviceInfo info = RenderSystem.getDevice().getDeviceInfo();
+        ImGui.pushStyleColor(ImGuiCol.Text, 0xFFFFFFFF);
+        info("Backend", info.backendName());
+        info("Device", info.name());
+        info("Vendor", info.vendorName());
+        info("Driver", info.driverInfo());
+        info("Device Type", info.type());
+        ImGui.popStyleColor();
+
+        DeviceLimits limits = info.limits();
+        info("Max Texture Size", limits.maxTextureSize());
+        info("Max Anisotropy", limits.maxAnisotropy());
+        info("Min Uniform Offset Alignment", limits.minUniformOffsetAlignment());
+        info("Max Memory Allocation Size", limits.maxMemoryAllocationSize());
+        info("Max Color Attachments", limits.maxColorAttachments());
+        info("Max Draw Indirect Count", limits.maxDrawIndirectDrawCount());
+        info("Max Multi Draw Interleaved Count", limits.maxMultiDrawDirectInterleavedDrawCount());
+
+        if (ImGui.collapsingHeader("Device Features")) {
+            ImGui.indent();
+            DeviceFeatures features = info.features();
+            flagInfo("Wireframe Fill Mode", features.wireframeFillMode());
+            flagInfo("Shader Draw Parameters", features.shaderDrawParameters());
+            flagInfo("Multi Draw Direct (Interleaved)", features.multiDrawDirectInterleaved());
+            flagInfo("Multi Draw Direct (Separate)", features.multiDrawDirectSeparate());
+            flagInfo("Multi Draw Indirect", features.multiDrawIndirect());
+            flagInfo("Draw Indirect", features.drawIndirect());
+            flagInfo("Non-Zero First Instance", features.nonZeroFirstInstance());
+            flagInfo("Persistent Mapping", features.persistentMapping());
+            ImGui.unindent();
+        }
+        if (!info.underlyingExtensions().isEmpty() && ImGui.collapsingHeader("Extensions (" + info.underlyingExtensions().size() + ")")) {
+            ImGui.indent();
+            info.underlyingExtensions().stream().sorted().forEach(ImGui::text);
+            ImGui.unindent();
+        }
+        ImGui.separator();
+    }
+
+    /**
+     * Raw OpenGL limits. Only valid when the OpenGL backend is active.
+     */
     private void renderOpenGL() {
         ImGui.pushStyleColor(ImGuiCol.Text, 0xFFFFFFFF);
         text("inspector.veil.device_info.opengl.vendor", null, glGetString(GL_VENDOR));
@@ -193,7 +250,7 @@ public class DeviceInfoViewer extends SingleWindowInspector {
         ImGui.separator();
 
         title(GL_TEXTURE);
-        text("inspector.veil.device_info.opengl.texture.max_texture_size", null, RenderSystem.maxSupportedTextureSize());
+        text("inspector.veil.device_info.opengl.texture.max_texture_size", null, RenderSystem.getDevice().getDeviceInfo().limits().maxTextureSize());
         text("inspector.veil.device_info.opengl.texture.max_array_texture_layers", null, VeilRenderSystem.maxArrayTextureLayers());
         text("inspector.veil.device_info.opengl.texture.max_texture_anisotropy", "The maximum value GL_TEXTURE_MAX_ANISOTROPY can be set to", VeilRenderSystem.textureAnisotropySupported() ? VeilRenderSystem.maxTextureAnisotropy() : null);
 
@@ -220,7 +277,10 @@ public class DeviceInfoViewer extends SingleWindowInspector {
     @Override
     protected void renderComponents() {
         ImGui.pushStyleColor(ImGuiCol.Text, TEXT_COLOR);
-        this.renderOpenGL();
+        this.renderDevice();
+        if (VeilRenderSystem.isOpenGl()) {
+            this.renderOpenGL();
+        }
         ImGui.popStyleColor();
     }
 

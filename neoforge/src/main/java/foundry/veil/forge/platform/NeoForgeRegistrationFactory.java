@@ -29,7 +29,7 @@ public class NeoForgeRegistrationFactory implements RegistrationProvider.Factory
         }
 
         DeferredRegister<T> register = DeferredRegister.create(resourceKey, modId);
-        if (!BuiltInRegistries.REGISTRY.containsKey(resourceKey.location())) {
+        if (!BuiltInRegistries.REGISTRY.containsKey(resourceKey.identifier())) {
             register.makeRegistry(builder -> builder.sync(false));
         }
         register.register(Objects.requireNonNull(forgeContainer.getEventBus()));

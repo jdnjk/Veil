@@ -3,7 +3,7 @@ package foundry.veil.forge.network;
 import foundry.veil.api.network.handler.ClientPacketContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.network.PacketSendListener;
+import io.netty.channel.ChannelFutureListener;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
@@ -31,7 +31,7 @@ public record NeoForgeClientPacketContext(IPayloadContext context) implements Cl
     }
 
     @Override
-    public void sendPacket(Packet<?> packet, @Nullable PacketSendListener callback) {
+    public void sendPacket(Packet<?> packet, @Nullable ChannelFutureListener callback) {
         this.context.connection().send(packet, callback);
     }
 

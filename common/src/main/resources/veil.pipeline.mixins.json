@@ -5,24 +5,18 @@
   "compatibilityLevel": "JAVA_21",
   "plugin": "foundry.veil.VeilMixinPluginImpl",
   "client": [
-    "accessor.PipelineBufferSourceAccessor",
     "accessor.PipelineNativeImageAccessor",
-    "accessor.PipelineReloadableResourceManagerAccessor",
     "client.PipelineAbstractTextureMixin",
-    "client.PipelineAutoStorageIndexBufferMixin",
-    "client.PipelineDebugScreenOverlayMixin",
+    "client.PipelineDebugEntrySystemSpecsMixin",
     "client.PipelineFrustumMixin",
     "client.PipelineGameRendererMixin",
-    "client.PipelineGlStateManagerMixin",
+    "client.PipelineLevelExtractorMixin",
     "client.PipelineLevelRendererMixin",
+    "client.PipelineLightingMixin",
     "client.PipelineMinecraftMixin",
-    "client.PipelineParticleRenderTypeMixin",
     "client.PipelinePoseStackMixin",
-    "client.PipelineRenderSystemMixin",
     "client.PipelineRenderTargetMixin",
-    "client.PipelineTextureManagerMixin",
-    "client.PipelineVertexBufferMixin",
-    "client.PipelineWindowMixin"
+    "client.PipelineTextureManagerMixin"
   ],
   "injectors": {
     "defaultRequire": 1

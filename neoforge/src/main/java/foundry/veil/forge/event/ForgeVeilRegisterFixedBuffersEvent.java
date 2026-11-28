@@ -9,8 +9,6 @@ import net.neoforged.fml.event.IModBusEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.function.BiConsumer;
-
 /**
  * <p>Registers custom fixed render operand buffers.</p>
  * <p>Use {@link RenderLevelStageEvent} or {@link VeilEventPlatform#onVeilRenderLevelStage(VeilRenderLevelStageEvent)}  to listen to level stage render events on Forge.</p>
@@ -20,9 +18,9 @@ import java.util.function.BiConsumer;
  */
 public class ForgeVeilRegisterFixedBuffersEvent extends Event implements IModBusEvent {
 
-    private final BiConsumer<RenderLevelStageEvent.Stage, RenderType> registry;
+    private final VeilRegisterFixedBuffersEvent.Registry registry;
 
-    public ForgeVeilRegisterFixedBuffersEvent(BiConsumer<RenderLevelStageEvent.Stage, RenderType> registry) {
+    public ForgeVeilRegisterFixedBuffersEvent(VeilRegisterFixedBuffersEvent.Registry registry) {
         this.registry = registry;
     }
 
@@ -32,7 +30,7 @@ public class ForgeVeilRegisterFixedBuffersEvent extends Event implements IModBus
      * @param stage      The stage the buffer should be finished after or <code>null</code> to do it manually
      * @param renderType The render operand to finish
      */
-    public void register(@Nullable RenderLevelStageEvent.Stage stage, RenderType renderType) {
-        this.registry.accept(stage, renderType);
+    public void register(@Nullable VeilRenderLevelStageEvent.Stage stage, RenderType renderType) {
+        this.registry.registerFixedBuffer(stage, renderType);
     }
 }

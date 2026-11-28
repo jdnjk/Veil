@@ -41,7 +41,7 @@ public final class VeilCommand {
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("veil").
-                requires(stack -> stack.hasPermission(Commands.LEVEL_GAMEMASTERS))
+                requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                 .then(Commands.literal("post_processing")
                         .then(Commands.literal("add").then(Commands.argument("targets", EntityArgument.players())
                                 .then(Commands.argument("pipeline", IdentifierArgument.id()).suggests(PIPELINE_SUGGESTIONS)

@@ -101,7 +101,7 @@ public abstract class Skeleton {
                     matrix.getTransposed(buffer.position() + boneBufferIndex * UNIFORM_STRIDE, buffer);
                     bone.getColor(color, partialTicks);
                     color.get(buffer.position() + boneBufferIndex * UNIFORM_STRIDE + 12 * Float.BYTES, buffer);
-                    matrix.normal(normalMatrix).get3x4(boneBufferIndex * UNIFORM_STRIDE + 16 * Float.BYTES, buffer);
+                    matrix.normal(normalMatrix).get3x4(buffer.position() + boneBufferIndex * UNIFORM_STRIDE + 16 * Float.BYTES, buffer);
                 }
             }
 

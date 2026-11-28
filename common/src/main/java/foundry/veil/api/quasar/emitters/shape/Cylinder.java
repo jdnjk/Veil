@@ -36,7 +36,7 @@ public class Cylinder implements EmitterShape {
     public void renderShape(PoseStack stack, VertexConsumer consumer, Vector3fc dimensions, Vector3fc rotation) {
         stack.pushPose();
 
-        stack.mulPose(new Quaternionf().rotationXYZ((float) Math.toRadians(rotation.x()), (float) Math.toRadians(rotation.y()), (float) Math.toRadians(rotation.z())));
+        stack.rotate(new Quaternionf().rotationXYZ((float) Math.toRadians(rotation.x()), (float) Math.toRadians(rotation.y()), (float) Math.toRadians(rotation.z())));
         stack.scale(dimensions.x(), dimensions.y(), dimensions.z());
 
         float radius = 0.5f;
@@ -49,7 +49,7 @@ public class Cylinder implements EmitterShape {
             for (int i = 0; i < 32; i++) {
                 float x1 = (float) (x + Math.cos(Math.toRadians(angle)) * radius);
                 float z1 = (float) (z + Math.sin(Math.toRadians(angle)) * radius);
-                consumer.addVertex(stack.last().pose(), x1, y, z1).setColor(0.15f, 0.15f, 1, 1).setNormal(0, 1, 0);
+                consumer.addVertex(stack.last().pose(), x1, y, z1).setColor(0.15f, 0.15f, 1, 1).setNormal(0, 1, 0).setLineWidth(1.0F);
                 angle += angleStep;
             }
         }
@@ -57,8 +57,8 @@ public class Cylinder implements EmitterShape {
         for (int i = 0; i < 32; i++) {
             float x1 = (float) (x + Math.cos(Math.toRadians(angle)) * radius);
             float z1 = (float) (z + Math.sin(Math.toRadians(angle)) * radius);
-            consumer.addVertex(stack.last().pose(), x1,  0.5f, z1).setColor(0.15f, 0.15f, 1, 1).setNormal(0, 1, 0);
-            consumer.addVertex(stack.last().pose(), x1, -0.5f, z1).setColor(0.15f, 0.15f, 1, 1).setNormal(0, 1, 0);
+            consumer.addVertex(stack.last().pose(), x1,  0.5f, z1).setColor(0.15f, 0.15f, 1, 1).setNormal(0, 1, 0).setLineWidth(1.0F);
+            consumer.addVertex(stack.last().pose(), x1, -0.5f, z1).setColor(0.15f, 0.15f, 1, 1).setNormal(0, 1, 0).setLineWidth(1.0F);
             angle += angleStep;
         }
 

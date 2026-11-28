@@ -1,29 +1,34 @@
 package foundry.veil.api.client.necromancer.render;
 
-import com.mojang.renderpearl.backend.opengl.Uniform;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+import com.mojang.renderpearl.api.buffers.TransientMemory;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.api.pipeline.IndexType;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
 import foundry.veil.api.client.necromancer.Skeleton;
 import foundry.veil.api.client.render.MatrixStack;
-import foundry.veil.api.client.render.VeilRenderSystem;
-import foundry.veil.api.client.render.rendertype.VeilRenderType;
-import foundry.veil.api.client.render.shader.block.DynamicShaderBlock;
 import foundry.veil.api.client.render.vertex.VertexArray;
-import foundry.veil.api.client.render.vertex.VertexArrayBuilder;
 import it.unimi.dsi.fastutil.floats.FloatList;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
 import it.unimi.dsi.fastutil.objects.Object2IntArrayMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMaps;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.rendertype.RenderType;
-import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.util.Mth;
 import org.jetbrains.annotations.ApiStatus;
-import org.joml.*;
+import org.joml.Matrix3f;
+import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
+import org.joml.Matrix4x3f;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
+import org.joml.Vector4f;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.system.NativeResource;
 
@@ -31,19 +36,53 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
-import static org.lwjgl.opengl.ARBDirectStateAccess.glNamedBufferSubData;
-import static org.lwjgl.opengl.GL15C.glBindBuffer;
-import static org.lwjgl.opengl.GL15C.glBufferSubData;
-import static org.lwjgl.opengl.GL30C.glUniform1ui;
-import static org.lwjgl.opengl.GL31C.GL_UNIFORM_BUFFER;
-
+/**
+ * <p>A skinned mesh that can be drawn with any {@link Skeleton} that has matching bone names.</p>
+ *
+ * <p>Since 26.3 the mesh is a backend agnostic {@link VertexArray}. Bone data is uploaded every draw into transient
+ * uniform memory and bound as the {@code NecromancerBones} uniform block, per instance data is uploaded into transient
+ * vertex memory and bound as the instanced vertex stream.</p>
+ */
 public class Skin implements NativeResource {
+
+    /**
+     * The number of {@code BoneData} entries in the {@code NecromancerBones} uniform block of the skinned mesh shader.
+     * This must match {@code NECROMANCER_BONE_BUFFER_SIZE} in {@code veil:necromancer/skinned_mesh}. It is fixed so the
+     * block stays well below common uniform block size limits, and draws are split into multiple instanced draws when
+     * a batch needs more bones than this.
+     */
+    public static final int BONE_BUFFER_ENTRIES = Skeleton.MAX_BONES;
+    /**
+     * The size of the {@code NecromancerBones} uniform block in bytes.
+     */
+    public static final int BONE_BUFFER_SIZE = BONE_BUFFER_ENTRIES * Skeleton.UNIFORM_STRIDE;
+    /**
+     * The size of a single instance in the instanced vertex stream.
+     */
+    public static final int INSTANCE_SIZE = 8;
+
+    /**
+     * Per-vertex skin data: position, uv, signed normal and the bone index.
+     */
+    public static final VertexFormat VERTEX_FORMAT = VertexFormat.builder(0)
+            .addAttribute("Position", GpuFormat.RGB32_FLOAT)
+            .addAttribute("UV0", GpuFormat.RG32_FLOAT)
+            // 3 component 8 bit formats are not universally supported as vertex inputs, so read 4 and ignore the bone index byte
+            .addAttribute("Normal", 3, GpuFormat.RGBA8_SNORM)
+            .addAttribute("BoneIndex", GpuFormat.R8_UINT)
+            .build();
+    /**
+     * Per-instance data: packed overlay, packed light and the model color. The last two bytes are padding.
+     */
+    public static final VertexFormat INSTANCE_FORMAT = VertexFormat.builder(1)
+            .addAttribute("PackedOverlay", GpuFormat.R8_UINT)
+            .addAttribute("PackedLight", GpuFormat.R8_UINT)
+            .addAttribute("ModelColor", 6, GpuFormat.RGBA8_UNORM)
+            .build();
 
     private final VertexArray vertexArray;
     private final Object2IntMap<String> boneIds;
     private final Vector4f color;
-
-    private int instances;
 
     private final Matrix3f normalMatrix;
     private Matrix4x3f[] matrixStack;
@@ -59,22 +98,25 @@ public class Skin implements NativeResource {
         this.orientationStack = null;
     }
 
+    /**
+     * Draws all specified skeletons with this skin.
+     *
+     * @param renderType    The render type to draw with. This must use a Veil shader compatible with {@link #VERTEX_FORMAT} and {@link #INSTANCE_FORMAT}
+     * @param transforms    The base transform of each skeleton
+     * @param skeletons     The skeletons to draw
+     * @param instancedData The instance data for each skeleton, {@link #INSTANCE_SIZE} bytes each, starting at position 0
+     * @param boneData      A scratch buffer of at least {@link #BONE_BUFFER_SIZE} bytes to store bone data in
+     * @param partialTicks  The partial ticks for each skeleton
+     */
     @ApiStatus.Internal
-    public void render(RenderType renderType, List<Matrix4x3f> transforms, List<Skeleton> skeletons, int instancedBuffer, ByteBufferBuilder boneBuilder, int boneBuffer, DynamicShaderBlock<?> boneBlock, FloatList partialTicks) {
-        if (skeletons.isEmpty()) {
+    public void render(RenderType renderType, List<Matrix4x3f> transforms, List<Skeleton> skeletons, ByteBuffer instancedData, ByteBuffer boneData, FloatList partialTicks) {
+        if (skeletons.isEmpty() || this.boneIds.isEmpty() || this.vertexArray.getIndexCount() == 0) {
             return;
         }
 
-        if (this.instances != skeletons.size()) {
-            VertexArrayBuilder format = this.vertexArray.editFormat();
-            // The instanced buffer has to be redefined each time it changes size, so re-attach it
-            format.defineVertexBuffer(1, instancedBuffer, 0, 8, 1);
-            if (this.instances == 0) {
-                format.setVertexIAttribute(4, 1, 1, VertexArrayBuilder.DataType.UNSIGNED_BYTE, 0); // Overlay Coordinates
-                format.setVertexIAttribute(5, 1, 1, VertexArrayBuilder.DataType.UNSIGNED_BYTE, 1); // Lightmap Coordinates
-                format.setVertexAttribute(6, 1, 4, VertexArrayBuilder.DataType.UNSIGNED_BYTE, true, 2); // Color
-            }
-            this.instances = skeletons.size();
+        int boneCount = this.getSkeletonDataSize();
+        if (boneCount > BONE_BUFFER_ENTRIES) {
+            throw new IllegalStateException("Skin has too many bones: " + boneCount + " > " + BONE_BUFFER_ENTRIES);
         }
 
         Skeleton first = skeletons.getFirst();
@@ -88,81 +130,47 @@ public class Skin implements NativeResource {
             }
         }
 
-        // Store bone data in buffer
-        int skeletonDataSize = Skeleton.UNIFORM_STRIDE * this.getSkeletonDataSize();
-        int size = skeletonDataSize * skeletons.size();
-        ByteBuffer buffer = MemoryUtil.memByteBuffer(boneBuilder.reserve(size), size);
+        GpuDevice device = RenderSystem.getDevice();
+        int uniformAlignment = device.getDeviceInfo().limits().minUniformOffsetAlignment();
+        int skeletonDataSize = Skeleton.UNIFORM_STRIDE * boneCount;
+        int instancesPerDraw = Math.max(1, BONE_BUFFER_ENTRIES / boneCount);
 
-        for (int i = 0; i < skeletons.size(); i++) {
-            Skeleton skeleton = skeletons.get(i);
-            for (int j = 0; j < maxDepth; j++) {
-                this.matrixStack[j].identity();
+        for (int start = 0; start < skeletons.size(); start += instancesPerDraw) {
+            int count = Math.min(instancesPerDraw, skeletons.size() - start);
+
+            // Store bone data. The uniform block always has a fixed size, so zero the unused tail
+            MemoryUtil.memSet(boneData.clear(), 0);
+            for (int i = 0; i < count; i++) {
+                Skeleton skeleton = skeletons.get(start + i);
+                for (int j = 0; j < maxDepth; j++) {
+                    this.matrixStack[j].identity();
+                }
+                boneData.position(i * skeletonDataSize);
+                skeleton.storeInstancedData(
+                        boneData,
+                        skeleton.roots,
+                        this.boneIds,
+                        0,
+                        this.color,
+                        this.normalMatrix,
+                        transforms.get(start + i),
+                        this.matrixStack,
+                        this.orientationStack,
+                        partialTicks.getFloat(start + i)
+                );
             }
-            buffer.position(i * skeletonDataSize);
-            skeleton.storeInstancedData(
-                    buffer,
-                    skeleton.roots,
-                    this.boneIds,
-                    0,
-                    this.color,
-                    this.normalMatrix,
-                    transforms.get(i),
-                    this.matrixStack,
-                    this.orientationStack,
-                    partialTicks.getFloat(i)
-            );
-        }
+            boneData.clear().limit(BONE_BUFFER_SIZE);
 
-        buffer.rewind();
-        ByteBufferBuilder.Result result = boneBuilder.build();
-        if (result != null) {
-            result.close();
-        }
+            // Upload into transient memory so every draw in the frame reads its own data
+            TransientMemory memory = device.createCommandEncoder().transientMemory();
+            GpuBufferSlice bones = memory.uploadGpu(boneData, uniformAlignment, GpuBuffer.USAGE_UNIFORM);
+            GpuBufferSlice instances = memory.uploadGpu(MemoryUtil.memSlice(instancedData, start * INSTANCE_SIZE, count * INSTANCE_SIZE), 4, GpuBuffer.USAGE_VERTEX);
 
-        // Upload data
-        if (VeilRenderSystem.directStateAccessSupported()) {
-            glNamedBufferSubData(boneBuffer, 0, buffer);
-        } else {
-            glBindBuffer(GL_UNIFORM_BUFFER, boneBuffer);
-            glBufferSubData(GL_UNIFORM_BUFFER, 0, buffer);
-        }
-
-        // Draw
-        this.vertexArray.bind();
-        VeilRenderSystem.bind("NecromancerBones", boneBlock);
-
-        // TODO query uniform block size
-        renderType.setupRenderState();
-        this.render();
-        renderType.clearRenderState();
-
-        if (renderType instanceof VeilRenderType.LayeredRenderType layeredRenderType) {
-            for (RenderType layer : layeredRenderType.getLayers()) {
-                layer.setupRenderState();
-                this.render();
-                layer.clearRenderState();
-            }
-        }
-
-        VeilRenderSystem.unbind(boneBlock);
-    }
-
-    private void render() {
-        ShaderInstance shader = RenderSystem.getShader();
-        if (shader != null) {
-            shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, RenderSystem.getModelViewMatrix(), RenderSystem.getProjectionMatrix(), Minecraft.getInstance().getWindow());
-            shader.apply();
-
-            Uniform uniform = shader.getUniform("NecromancerBoneCount");
-            if (uniform != null) {
-                glUniform1ui(uniform.getLocation(), this.boneIds.size());
-            }
-        }
-
-        this.vertexArray.drawInstanced(this.instances);
-
-        if (shader != null) {
-            shader.clear();
+            this.vertexArray.setVertexBuffer(VertexArray.INSTANCE_BUFFER, INSTANCE_FORMAT, instances);
+            this.vertexArray.drawInstancedWithRenderType(renderType, count, shader -> {
+                shader.setUniformBlock("NecromancerBones", bones);
+                shader.getUniformSafe("NecromancerBoneCount").setInt(boneCount);
+            });
         }
     }
 
@@ -174,21 +182,12 @@ public class Skin implements NativeResource {
         return this.boneIds.size();
     }
 
+    /**
+     * @return A new empty vertex array for a skin. The vertex format is defined when the skin data is uploaded
+     */
     public static VertexArray createVertexArray() {
         RenderSystem.assertOnRenderThread();
-        VertexArray vertexArray = VertexArray.create();
-
-        int vbo = vertexArray.getOrCreateBuffer(VertexArray.VERTEX_BUFFER);
-        VertexArrayBuilder format = vertexArray.editFormat();
-        format.defineVertexBuffer(0, vbo, 0, 24, 0);
-
-        format.setVertexAttribute(0, 0, 3, VertexArrayBuilder.DataType.FLOAT, false, 0); // Position
-        format.setVertexAttribute(1, 0, 2, VertexArrayBuilder.DataType.FLOAT, false, 12); // UV
-        format.setVertexAttribute(2, 0, 3, VertexArrayBuilder.DataType.BYTE, true, 20); // Normal
-        format.setVertexIAttribute(3, 0, 1, VertexArrayBuilder.DataType.UNSIGNED_BYTE, 23); // Bone Index
-
-        VertexArray.unbind();
-        return vertexArray;
+        return VertexArray.create();
     }
 
     @Override
@@ -440,11 +439,10 @@ public class Skin implements NativeResource {
             return this.nextIndex;
         }
 
-        private void storeIndices(VertexArray.IndexType indexType, ByteBuffer buffer) {
+        private void storeIndices(IndexType indexType, ByteBuffer buffer) {
             for (int i = 0; i < this.indices.size(); i++) {
                 int index = this.indices.getInt(i);
                 switch (indexType) {
-                    case BYTE -> buffer.put(i, (byte) index);
                     case SHORT -> buffer.putShort(i * 2, (short) index);
                     case INT -> buffer.putInt(i * 4, index);
                 }
@@ -457,16 +455,16 @@ public class Skin implements NativeResource {
                 if (result == null) {
                     throw new IllegalStateException("No mesh data provides to skin");
                 }
-                int vertexBuffer = this.vertexArray.getOrCreateBuffer(VertexArray.VERTEX_BUFFER);
-                VertexArray.upload(vertexBuffer, result.byteBuffer(), VertexArray.DrawUsage.STATIC);
+                this.vertexArray.uploadVertexBuffer(VertexArray.VERTEX_BUFFER, VERTEX_FORMAT, result.byteBuffer(), VertexArray.DrawUsage.STATIC);
 
                 // Allocate and store index buffer
-                VertexArray.IndexType indexType = VertexArray.IndexType.least(this.nextIndex - 1);
-                indices = MemoryUtil.memAlloc(this.indices.size() << indexType.ordinal());
+                IndexType indexType = IndexType.least(Math.max(this.nextIndex - 1, 0));
+                indices = MemoryUtil.memAlloc(this.indices.size() * indexType.bytes);
                 this.storeIndices(indexType, indices);
                 this.vertexArray.uploadIndexBuffer(indices, indexType);
 
                 Object2IntMap<String> boneIds = new Object2IntArrayMap<>(this.boneNames.size());
+                boneIds.defaultReturnValue(-1);
                 for (int i = 0; i < this.boneNames.size(); i++) {
                     boneIds.put(this.boneNames.get(i), i);
                 }

@@ -5,18 +5,16 @@ import foundry.veil.VeilClient;
 import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.forge.event.ForgeVeilRegisterFixedBuffersEvent;
 import foundry.veil.forge.event.ForgeVeilRendererAvailableEvent;
-import foundry.veil.forge.impl.ForgeRenderTypeStageHandler;
 import foundry.veil.impl.VeilReloadListeners;
 import foundry.veil.impl.client.imgui.VeilImGuiCompat;
-import foundry.veil.impl.client.render.shader.VeilVanillaShaders;
-import net.minecraft.client.renderer.ShaderInstance;
+import foundry.veil.impl.client.render.pipeline.RenderStageDispatcher;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModLoader;
 import net.neoforged.fml.common.Mod;
-import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
+import net.neoforged.neoforge.client.event.AddClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
-import net.neoforged.neoforge.client.event.RegisterShadersEvent;
+import net.neoforged.neoforge.client.resources.VanillaClientListeners;
 import org.jetbrains.annotations.ApiStatus;
 
 @ApiStatus.Internal
@@ -28,27 +26,22 @@ public class VeilForgeClient {
 
         modEventBus.addListener(VeilForgeClient::registerKeys);
         modEventBus.addListener(VeilForgeClient::registerListeners);
-        modEventBus.addListener(VeilForgeClient::registerShaders);
     }
 
-    private static void registerListeners(RegisterClientReloadListenersEvent event) {
+    private static void registerListeners(AddClientReloadListenersEvent event) {
         VeilRenderSystem.init();
-        VeilReloadListeners.registerListeners((type, id, listener) -> event.registerReloadListener(listener));
+        VeilRenderSystem.renderer().registerReloadListeners(event::addListener);
+        event.addDependency(Veil.veilPath("shader_injections"), Veil.veilPath("shaders"));
+        event.addDependency(Veil.veilPath("shaders"), VanillaClientListeners.SHADERS);
+        VeilReloadListeners.registerListeners((type, id, listener) -> event.addListener(Veil.veilPath(id), listener));
         ModLoader.postEvent(new ForgeVeilRendererAvailableEvent(VeilRenderSystem.renderer()));
-        ModLoader.postEvent(new ForgeVeilRegisterFixedBuffersEvent(ForgeRenderTypeStageHandler::register));
+        ModLoader.postEvent(new ForgeVeilRegisterFixedBuffersEvent(RenderStageDispatcher::registerFixedBuffer));
     }
 
     private static void registerKeys(RegisterKeyMappingsEvent event) {
         if (Veil.IMGUIMC) {
+            event.registerCategory(VeilImGuiCompat.KEY_CATEGORY);
             event.register(VeilImGuiCompat.EDITOR_KEY);
-        }
-    }
-
-    private static void registerShaders(RegisterShadersEvent event) {
-        try {
-            VeilVanillaShaders.registerShaders((id, vertexFormat, loadCallback) -> event.registerShader(new ShaderInstance(event.getResourceProvider(), id, vertexFormat), loadCallback));
-        } catch (Exception e) {
-            throw new RuntimeException(e);
         }
     }
 }

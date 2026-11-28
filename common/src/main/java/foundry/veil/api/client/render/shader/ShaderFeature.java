@@ -2,14 +2,14 @@ package foundry.veil.api.client.render.shader;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.serialization.Codec;
+import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.api.util.EnumCodec;
+import foundry.veil.api.client.render.gpu.ComputePipeline;
+import foundry.veil.impl.client.render.gpu.ExtendedGraphicsPipeline;
 import io.github.ocelot.glslprocessor.api.node.GlslTree;
 import org.jetbrains.annotations.ApiStatus;
 
 import java.util.List;
-
-import static org.lwjgl.opengl.GL40C.GL_TESS_CONTROL_SHADER;
-import static org.lwjgl.opengl.GL40C.GL_TESS_EVALUATION_SHADER;
 
 /**
  * Shader features allow a higher-level way of requesting GLSL functionality without having to manually enable extensions per-shader.
@@ -40,7 +40,8 @@ public enum ShaderFeature {
     /**
      * @since 3.1.0
      */
-    TESSELLATION;
+    TESSELLATION,
+    GEOMETRY;
 
     @ApiStatus.Internal
     public static final ShaderFeature[] FEATURES = values();
@@ -59,8 +60,10 @@ public enum ShaderFeature {
      */
     public boolean isSupported() {
         return switch (this) {
-            // These need descriptor types, texture/view types, vertex formats or stages absent from the public API.
-            case COMPUTE, SHADER_STORAGE, ATOMIC_COUNTER, BINDLESS_TEXTURE, CUBE_MAP_ARRAY, VERTEX_ATTRIBUTE64, TESSELLATION -> false;
+            case COMPUTE, SHADER_STORAGE -> ComputePipeline.isSupported();
+            case GEOMETRY -> ExtendedGraphicsPipeline.isSupported(false);
+            case TESSELLATION -> VeilRenderSystem.tessellationSupported();
+            case ATOMIC_COUNTER, BINDLESS_TEXTURE, CUBE_MAP_ARRAY, VERTEX_ATTRIBUTE64 -> false;
             // Do not query GL from a Vulkan process or infer enabled features from the driver's hardware version.
             case FLOAT64 -> RenderSystem.getDevice().getDeviceInfo().underlyingExtensions().contains("GL_ARB_gpu_shader_fp64");
             case INT64 -> RenderSystem.getDevice().getDeviceInfo().underlyingExtensions().contains("GL_ARB_gpu_shader_int64");
@@ -84,8 +87,6 @@ public enum ShaderFeature {
     public void modifyShader(int shaderType, GlslTree tree) {
         final List<String> directives = tree.getDirectives();
         switch (this) {
-            case COMPUTE -> directives.add("#extension GL_ARB_compute_shader : require");
-            case SHADER_STORAGE -> directives.add("#extension GL_ARB_shader_storage_buffer_object : require");
             case ATOMIC_COUNTER -> directives.add("#extension GL_ARB_shader_atomic_counters : require");
             case BINDLESS_TEXTURE -> {
                 directives.add("#extension GL_ARB_bindless_texture : require");
@@ -95,11 +96,8 @@ public enum ShaderFeature {
             case FLOAT64 -> directives.add("#extension GL_ARB_gpu_shader_fp64 : require");
             case INT64 -> directives.add("#extension GL_ARB_gpu_shader_int64 : require");
             case VERTEX_ATTRIBUTE64 -> directives.add("#extension GL_ARB_vertex_attrib_64bit : require");
-            case TESSELLATION -> {
-                if (shaderType == GL_TESS_CONTROL_SHADER || shaderType == GL_TESS_EVALUATION_SHADER) {
-                    directives.add("#extension GL_ARB_tessellation_shader : require");
-                }
-            }
+            // Extended-stage sources compile as GLSL 450 without desktop GL-only directives.
+            case TESSELLATION, GEOMETRY -> {}
         }
     }
 }

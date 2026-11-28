@@ -1,6 +1,5 @@
 package foundry.veil.impl.client.render.shader.block;
 
-import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import foundry.veil.api.client.render.shader.block.DynamicShaderBlock;
 import org.jetbrains.annotations.ApiStatus;
@@ -13,7 +12,7 @@ public class WrapperShaderBlockImpl extends ShaderBlockImpl<Object> implements D
 
     public WrapperShaderBlockImpl(BufferBinding binding, GpuBufferSlice source) {
         super(binding);
-        if ((source.buffer().usage() & GpuBuffer.USAGE_UNIFORM) == 0) throw new IllegalArgumentException("Buffer lacks USAGE_UNIFORM");
+        if ((source.buffer().usage() & this.bufferUsage()) == 0) throw new IllegalArgumentException("Buffer lacks usage for " + binding);
         this.source = source;
         this.size = Math.toIntExact(source.length());
     }

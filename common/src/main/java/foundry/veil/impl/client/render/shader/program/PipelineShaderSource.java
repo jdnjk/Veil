@@ -2,12 +2,14 @@ package foundry.veil.impl.client.render.shader.program;
 
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.pipeline.ShaderSource;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.ShaderType;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
 import foundry.veil.api.client.render.shader.compiler.CompiledShader;
 import foundry.veil.api.client.render.shader.compiler.ShaderException;
 import foundry.veil.api.client.render.shader.uniform.VeilUniformSource;
 import foundry.veil.api.client.util.VertexFormatCodec;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.Nullable;
 
@@ -15,55 +17,96 @@ import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** The source and descriptor interface for one linked pair of already preprocessed Veil stages. */
+import static org.lwjgl.opengl.GL20C.GL_VERTEX_SHADER;
+import static org.lwjgl.opengl.GL20C.GL_FRAGMENT_SHADER;
+import static org.lwjgl.opengl.GL32C.GL_GEOMETRY_SHADER;
+import static org.lwjgl.opengl.GL40C.GL_TESS_CONTROL_SHADER;
+import static org.lwjgl.opengl.GL40C.GL_TESS_EVALUATION_SHADER;
+
+/** Linked Veil stages and their shared uniform layout. */
 final class PipelineShaderSource implements ShaderSource {
     private static final Pattern VERSION = Pattern.compile("(?m)^#version\\h+(\\d+).*$");
     // The input is the pretty-printed output of the Veil GLSL processor (no comments or unexpanded imports).
-    private static final Pattern IO = Pattern.compile("(?m)^\\h*((?:layout\\s*\\([^)]*\\)\\s*)?)(?:(?:flat|smooth|noperspective|centroid|invariant)\\s+)*(in|out)\\s+(\\w+)\\s+(\\w+)\\s*(?:\\[\\s*(\\d+)\\s*])?\\s*;");
+    private static final Pattern IO = Pattern.compile("(?m)^\\h*((?:layout\\s*\\([^)]*\\)\\s*)?)(?:(?:flat|smooth|noperspective|centroid|invariant|patch)\\s+)*(in|out)\\s+(\\w+)\\s+(\\w+)\\s*(?:\\[\\s*(\\d*)\\s*])?\\s*;");
     private static final Pattern LOCATION = Pattern.compile("\\blocation\\s*=\\s*(\\d+)");
     private static final Pattern UNIFORM_BLOCK = Pattern.compile("\\buniform\\s+(\\w+)\\s*\\{");
     private static final Pattern STORAGE_BLOCK = Pattern.compile("\\bbuffer\\s+\\w+\\s*\\{");
+    private static final Pattern STORAGE_IMAGE = Pattern.compile("\\buniform\\s+(?:(?:readonly|writeonly|restrict|coherent|volatile)\\s+)*[iu]?image\\w+\\b");
     private static final Pattern MATRIX = Pattern.compile("(d?)mat([234])(?:x([234]))?");
     private static final Pattern VECTOR = Pattern.compile("([iud]?)vec([234])");
+    private static final Pattern GEOMETRY_INPUT = Pattern.compile("\\blayout\\s*\\(\\s*(points|lines|triangles|lines_adjacency|triangles_adjacency)\\s*\\)\\s*in\\s*;");
+    private static final int[] STAGES = {GL_VERTEX_SHADER, GL_TESS_CONTROL_SHADER, GL_TESS_EVALUATION_SHADER, GL_GEOMETRY_SHADER, GL_FRAGMENT_SHADER};
 
     final Identifier vertexId, fragmentId;
     final VeilUniformSource source;
     final @Nullable VertexFormat inferredFormat;
+    final Map<Integer, String> extendedStages;
+    final PrimitiveTopology defaultTopology;
     final Set<String> externalBlocks = new LinkedHashSet<>();
 
-    PipelineShaderSource(Identifier id, CompiledShader vertex, CompiledShader fragment) throws ShaderException {
+    PipelineShaderSource(Identifier id, Int2ObjectMap<CompiledShader> stages) throws ShaderException {
+        var vertex = stages.get(GL_VERTEX_SHADER);
+        var fragment = stages.get(GL_FRAGMENT_SHADER);
         this.vertexId = Objects.requireNonNullElse(vertex.sourceFile(), id);
         this.fragmentId = Objects.requireNonNullElse(fragment.sourceFile(), id);
-        String vs = dialect(vertex.sourceCode());
-        String fs = dialect(fragment.sourceCode());
-        Slots attributes = new Slots(), varyings = new Slots(), outputs = new Slots();
-        reserve(vs, attributes, varyings);
-        reserve(fs, varyings, outputs);
-        vs = addLocations(vs, attributes, varyings);
-        fs = addLocations(fs, varyings, outputs);
-        this.inferredFormat = inferVertexBinding(vs);
-        this.findBlocks(vs);
-        this.findBlocks(fs);
-        this.source = VeilUniformSource.process(vs, fs);
+        var sources = new LinkedHashMap<Integer, String>();
+        for (int stage : STAGES) {
+            var compiled = stages.get(stage);
+            if (compiled != null) sources.put(stage, dialect(compiled.sourceCode()));
+        }
+        var slots = new Slots[sources.size() + 1];
+        Arrays.setAll(slots, index -> new Slots());
+        int index = 0;
+        for (var entry : sources.entrySet()) {
+            reserve(entry.getKey(), entry.getValue(), slots[index], slots[index + 1]);
+            index++;
+        }
+        index = 0;
+        for (var entry : sources.entrySet()) {
+            var stage = addLocations(entry.getKey(), entry.getValue(), slots[index], slots[index + 1]);
+            entry.setValue(stage);
+            index++;
+        }
+        boolean storage = false;
+        for (String stage : sources.values()) {
+            Matcher matcher = UNIFORM_BLOCK.matcher(stage);
+            while (matcher.find()) this.externalBlocks.add(matcher.group(1));
+            storage |= STORAGE_BLOCK.matcher(stage).find() || STORAGE_IMAGE.matcher(stage).find();
+        }
+        this.inferredFormat = inferVertexBinding(sources.get(GL_VERTEX_SHADER));
+        String geometry = sources.get(GL_GEOMETRY_SHADER);
+        this.defaultTopology = geometry != null && !sources.containsKey(GL_TESS_EVALUATION_SHADER) ? geometryTopology(geometry) : PrimitiveTopology.TRIANGLES;
+        if (sources.size() == 2 && !storage) {
+            this.source = VeilUniformSource.process(sources.get(GL_VERTEX_SHADER), sources.get(GL_FRAGMENT_SHADER));
+            this.extendedStages = Map.of();
+        } else {
+            this.source = VeilUniformSource.processStages(sources);
+            this.extendedStages = Collections.unmodifiableMap(sources);
+        }
+    }
+
+    private static PrimitiveTopology geometryTopology(String geometry) throws ShaderException {
+        Matcher input = GEOMETRY_INPUT.matcher(geometry);
+        if (!input.find()) throw new ShaderException("Geometry shader must declare its input primitive");
+        return switch (input.group(1)) {
+            case "points" -> PrimitiveTopology.POINTS;
+            case "lines" -> PrimitiveTopology.DEBUG_LINES;
+            case "triangles" -> PrimitiveTopology.TRIANGLES;
+            default -> throw new ShaderException("RenderPearl meshes cannot supply adjacency primitives: " + input.group(1));
+        };
     }
 
     private static String dialect(String source) {
+        return versionAtLeast(source, 450).replaceAll("\\bgl_VertexID\\b", "gl_VertexIndex").replaceAll("\\bgl_InstanceID\\b", "gl_InstanceIndex");
+    }
+
+    static String versionAtLeast(String source, int minimum) {
         Matcher version = VERSION.matcher(source);
-        if (!version.find()) {
-            source = "#version 450\n" + source;
-        } else if (Integer.parseInt(version.group(1)) < 450) {
-            source = version.replaceFirst("#version 450");
-        }
-        return source.replaceAll("\\bgl_VertexID\\b", "gl_VertexIndex").replaceAll("\\bgl_InstanceID\\b", "gl_InstanceIndex");
+        if (!version.find()) return "#version " + minimum + "\n" + source;
+        return Integer.parseInt(version.group(1)) < minimum ? version.replaceFirst("#version " + minimum) : source;
     }
 
-    private void findBlocks(String stage) throws ShaderException {
-        if (STORAGE_BLOCK.matcher(stage).find()) throw new ShaderException("RenderPearl cannot bind storage blocks");
-        Matcher matcher = UNIFORM_BLOCK.matcher(stage);
-        while (matcher.find()) this.externalBlocks.add(matcher.group(1));
-    }
-
-    private static void reserve(String stage, Slots inputs, Slots outputs) {
+    private static void reserve(int stageType, String stage, Slots inputs, Slots outputs) {
         Matcher field = IO.matcher(stage);
         while (field.find()) {
             Matcher location = LOCATION.matcher(field.group(1));
@@ -71,26 +114,30 @@ final class PipelineShaderSource implements ShaderSource {
                 Slots slots = field.group(2).equals("in") ? inputs : outputs;
                 int pos = Integer.parseInt(location.group(1));
                 slots.named.put(field.group(4), pos);
-                slots.used.set(pos, Math.addExact(pos, width(field)));
+                slots.used.set(pos, Math.addExact(pos, width(stageType, field)));
             }
         }
     }
 
-    private static String addLocations(String stage, Slots inputs, Slots outputs) {
+    private static String addLocations(int stageType, String stage, Slots inputs, Slots outputs) {
         return IO.matcher(stage).replaceAll(field -> {
             if (LOCATION.matcher(field.group(1)).find()) return Matcher.quoteReplacement(field.group());
             Slots slots = field.group(2).equals("in") ? inputs : outputs;
-            int pos = slots.named.computeIfAbsent(field.group(4), unused -> slots.allocate(width(field)));
+            int pos = slots.named.computeIfAbsent(field.group(4), unused -> slots.allocate(width(stageType, field)));
             return Matcher.quoteReplacement("layout(location = " + pos + ") " + field.group());
         });
     }
 
-    private static int width(java.util.regex.MatchResult field) {
+    private static int width(int stageType, java.util.regex.MatchResult field) {
         String type = field.group(3);
         Matcher mat = MATRIX.matcher(type);
         int width = mat.matches() ? Integer.parseInt(mat.group(2)) : 1;
         if (type.startsWith("d") && (type.endsWith("3") || type.endsWith("4"))) width *= 2;
-        return Math.multiplyExact(width, field.group(5) != null ? Integer.parseInt(field.group(5)) : 1);
+        boolean perVertexArray = !field.group().matches("(?s).*\\bpatch\\b.*")
+                && (stageType == GL_TESS_CONTROL_SHADER || field.group(2).equals("in")
+                && (stageType == GL_TESS_EVALUATION_SHADER || stageType == GL_GEOMETRY_SHADER));
+        String length = field.group(5);
+        return Math.multiplyExact(width, !perVertexArray && length != null && !length.isEmpty() ? Integer.parseInt(length) : 1);
     }
 
     private static final class Slots {

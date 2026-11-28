@@ -47,6 +47,7 @@ public abstract class VeilMixinPlugin implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         for (String compat : COMPAT) {
             if (mixinClassName.startsWith(compat)) {
+                if (mixinClassName.startsWith(compat + ".iris.")) return Veil.IRIS;
                 return Veil.SODIUM ? !mixinClassName.startsWith(compat + ".vanilla") : !mixinClassName.startsWith(compat + ".sodium");
             }
         }

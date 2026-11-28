@@ -11,7 +11,9 @@ in vec3 lightPos;
 in vec3 lightColor;
 in float radius;
 in float occluded;
+#ifdef INSCATTERING
 in float inscattering;
+#endif
 
 #ifndef INSCATTERING
 uniform sampler2D AlbedoSampler;

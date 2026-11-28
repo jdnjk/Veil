@@ -67,7 +67,7 @@ public interface ShaderBlock<T> extends NativeResource {
     }
 
     /**
-     * Creates a new shader block that points to an existing GL buffer.
+     * Creates a new shader block that points to an existing GPU buffer.
      *
      * @param binding The buffer attachment point
      * @param buffer  The buffer to bind as a shader block
@@ -77,7 +77,7 @@ public interface ShaderBlock<T> extends NativeResource {
         return new WrapperShaderBlockImpl(binding, buffer);
     }
 
-    /** Uploads pending changes before opening a render pass and returns its uniform-buffer binding. */
+    /** Uploads pending changes before opening a render pass and returns its uniform or storage buffer slice. */
     GpuBufferSlice prepare();
 
     /**

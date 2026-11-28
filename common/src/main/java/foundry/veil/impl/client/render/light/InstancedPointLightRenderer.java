@@ -16,7 +16,7 @@ import org.joml.Vector3fc;
 import java.util.List;
 
 @ApiStatus.Internal
-public class InstancedPointLightRenderer extends InstancedLightRenderer<PointLightData> implements DDALightRenderer<PointLightData> {
+public class InstancedPointLightRenderer extends IndirectLightRenderer<PointLightData> implements DDALightRenderer<PointLightData> {
 
     private static final Identifier RENDER_TYPE = Veil.veilPath("light/point");
     private static final Identifier INSCATTERING_RENDER_TYPE = Veil.veilPath("light/inscattering/point");
@@ -24,7 +24,7 @@ public class InstancedPointLightRenderer extends InstancedLightRenderer<PointLig
     public InstancedPointLightRenderer() {
         super(VertexFormat.builder(1).addAttribute("LightPosition", GpuFormat.RGB32_FLOAT)
                 .addAttribute("Color", GpuFormat.RGB32_FLOAT)
-                .addAttribute("Settings", GpuFormat.RGB32_FLOAT).build());
+                .addAttribute("Settings", GpuFormat.RGB32_FLOAT).build(), 0, 6 * Float.BYTES);
     }
 
     @Override

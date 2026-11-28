@@ -1,5 +1,6 @@
 package foundry.veil.impl.client.editor;
 
+import foundry.veil.api.client.imgui.VeilImGuiUtil;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
@@ -35,6 +36,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import foundry.veil.api.client.render.CachedBufferSource;
 import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.core.Holder;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -255,7 +257,7 @@ public class ParticleEditorInspector extends SingleWindowInspector {
             if (ImGui.button("Place on block")) {
                 emitter.setAttachedEntity(null);
                 BlockHitResult blockHitResult = ((BlockHitResult) Minecraft.getInstance().hitResult);
-                emitter.setPosition(blockHitResult.getBlockPos().getCenter().add(new Vec3(blockHitResult.getDirection().step().mul(0.5f))));
+                emitter.setPosition(Vec3.atCenterOf(blockHitResult.getBlockPos()).add(new Vec3(blockHitResult.getDirection().step().mul(0.5f))));
                 emitter.setRotation(blockHitResult.getDirection().getRotation());
             }
         } else {
@@ -355,7 +357,7 @@ public class ParticleEditorInspector extends SingleWindowInspector {
             ImGui.pushID(i);
             if (ImGui.combo("shape", selectedShape, this.shapeArray)) {
                 Identifier shapeKey = Identifier.bySeparator(this.shapeKeys.get(selectedShape.get()), ':');
-                EmitterShape shape = EmitterShapeRegistry.REGISTRY.get(shapeKey);
+                EmitterShape shape = EmitterShapeRegistry.REGISTRY.getValue(shapeKey);
                 emitter.setShape(i, shape);
             }
 
@@ -379,7 +381,7 @@ public class ParticleEditorInspector extends SingleWindowInspector {
 
             if (i == emitter.getEmitterShapeSettings().size() - 1) {
                 if (ImGui.button("Add Shape")) {
-                    emitter.getEmitterShapeSettings().add(new EmitterShapeSettings(EmitterShapeRegistry.REGISTRY.get(Veil.veilPath("sphere")), new Vector3f(1), new Vector3f(0), true));
+                    emitter.getEmitterShapeSettings().add(new EmitterShapeSettings(EmitterShapeRegistry.REGISTRY.getValue(Veil.veilPath("sphere")), new Vector3f(1), new Vector3f(0), true));
                 }
                 ImGui.sameLine();
             }
@@ -495,7 +497,7 @@ public class ParticleEditorInspector extends SingleWindowInspector {
         }
 
         if (ImGui.combo("render_style", selectedRenderStyle, this.renderStyleArray)) {
-            data.setRenderStyle(RenderStyleRegistry.REGISTRY.get(Identifier.parse(this.renderStyleArray[selectedRenderStyle.get()])));
+            data.setRenderStyle(RenderStyleRegistry.REGISTRY.getValue(Identifier.parse(this.renderStyleArray[selectedRenderStyle.get()])));
         }
 
         // Sprite data (if the render style is billboard)
@@ -509,7 +511,7 @@ public class ParticleEditorInspector extends SingleWindowInspector {
             if (ImGui.button("Delete Sprite Data")) {
                 data.setSpriteData(null);
             }
-            ImGuiTextureProvider texture = ImGuiMC.getTexture(Minecraft.getInstance().getTextureManager().getTexture(spriteData.sprite()));
+            ImGuiTextureProvider texture = VeilImGuiUtil.getTexture(Minecraft.getInstance().getTextureManager().getTexture(spriteData.sprite()));
             ImString value = new ImString(spriteData.sprite().toString(), 256);
             ImGuiMC.image(texture, 64, 64);
             ImGui.sameLine();
@@ -594,7 +596,7 @@ public class ParticleEditorInspector extends SingleWindowInspector {
         ImGui.combo("module", this.selectedModule, this.modulesArray);
         if (ImGui.button("Add Module")) {
             Identifier moduleKey = this.moduleKeys[this.selectedModule.get()];
-            ModuleType<? extends ParticleModuleData> moduleType = ParticleModuleTypeRegistry.REGISTRY.get(moduleKey);
+            ModuleType<? extends ParticleModuleData> moduleType = ParticleModuleTypeRegistry.REGISTRY.getValue(moduleKey);
             if (moduleType != null) {
                 Supplier<? extends ParticleModuleData> factory = moduleType.defaultValue();
                 if (factory != null) {
@@ -624,24 +626,24 @@ public class ParticleEditorInspector extends SingleWindowInspector {
 
         try {
             this.writePrettyPrintedJson(result, baseQuasarPath.resolve("emitters").toString(), filename);
-            Minecraft.getInstance().gui.hud.getChat().addMessage(Component.literal("Saved emitter to quasar/emitters/" + filename + ".json").withStyle(s -> s.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, baseQuasarPath.resolve("emitters").toAbsolutePath().toString()))));
+            Minecraft.getInstance().gui.hud.getChat().addClientSystemMessage(Component.literal("Saved emitter to quasar/emitters/" + filename + ".json").withStyle(s -> s.withClickEvent(new ClickEvent.OpenFile(baseQuasarPath.resolve("emitters").toAbsolutePath().toString()))));
 
             if (this.saveSeparateShape.get()) {
                 this.writePrettyPrintedJson(EmitterShapeSettings.DIRECT_CODEC.listOf().encodeStart(JsonOps.INSTANCE, data.emitterSettings().emitterShapeSettings()).getOrThrow(), baseQuasarPath.resolve("modules/emitter/shape").toString(), filename);
-                Minecraft.getInstance().gui.hud.getChat().addMessage(Component.literal("Saved emitter shape to quasar/modules/emitter/shape/" + filename + ".json").withStyle(s -> s.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, baseQuasarPath.resolve("modules/emitter/shape").toAbsolutePath().toString()))));
+                Minecraft.getInstance().gui.hud.getChat().addClientSystemMessage(Component.literal("Saved emitter shape to quasar/modules/emitter/shape/" + filename + ".json").withStyle(s -> s.withClickEvent(new ClickEvent.OpenFile(baseQuasarPath.resolve("modules/emitter/shape").toAbsolutePath().toString()))));
             }
 
             if (this.saveSeparateSettings.get()) {
                 this.writePrettyPrintedJson(ParticleSettings.DIRECT_CODEC.encodeStart(JsonOps.INSTANCE, data.emitterSettings().particleSettings()).getOrThrow(), baseQuasarPath.resolve("modules/emitter/particle").toString(), filename);
-                Minecraft.getInstance().gui.hud.getChat().addMessage(Component.literal("Saved emitter particle settings to quasar/modules/emitter/particle/" + filename + ".json").withStyle(s -> s.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, baseQuasarPath.resolve("modules/emitter/particle").toAbsolutePath().toString()))));
+                Minecraft.getInstance().gui.hud.getChat().addClientSystemMessage(Component.literal("Saved emitter particle settings to quasar/modules/emitter/particle/" + filename + ".json").withStyle(s -> s.withClickEvent(new ClickEvent.OpenFile(baseQuasarPath.resolve("modules/emitter/particle").toAbsolutePath().toString()))));
             }
 
             if (this.saveSeparateData.get()) {
                 this.writePrettyPrintedJson(QuasarParticleData.DIRECT_CODEC.encodeStart(JsonOps.INSTANCE, data.particleData()).getOrThrow(), baseQuasarPath.resolve("modules/particle_data").toString(), filename);
-                Minecraft.getInstance().gui.hud.getChat().addMessage(Component.literal("Saved emitter particle data to quasar/modules/particle_data/" + filename + ".json").withStyle(s -> s.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, baseQuasarPath.resolve("modules/particle_data").toAbsolutePath().toString()))));
+                Minecraft.getInstance().gui.hud.getChat().addClientSystemMessage(Component.literal("Saved emitter particle data to quasar/modules/particle_data/" + filename + ".json").withStyle(s -> s.withClickEvent(new ClickEvent.OpenFile(baseQuasarPath.resolve("modules/particle_data").toAbsolutePath().toString()))));
             }
         } catch (IOException e) {
-            Minecraft.getInstance().gui.hud.getChat().addMessage(Component.literal("Failed to save emitter! Check logs for details.").withStyle(ChatFormatting.RED));
+            Minecraft.getInstance().gui.hud.getChat().addClientSystemMessage(Component.literal("Failed to save emitter! Check logs for details.").withStyle(ChatFormatting.RED));
             e.printStackTrace();
         }
     }
@@ -718,7 +720,7 @@ public class ParticleEditorInspector extends SingleWindowInspector {
         @Override
         public void render(MatrixStack matrixStack, CachedBufferSource bufferSource, Camera camera, float partialTicks) {
             if (this.renderEmitterShape) {
-                VertexConsumer debugBuilder = bufferSource.getBuffer(RenderType.debugLineStrip(1));
+                VertexConsumer debugBuilder = bufferSource.getBuffer(RenderTypes.lines());
                 matrixStack.matrixPush();
                 matrixStack.translate(-camera.position().x, -camera.position().y, -camera.position().z);
                 for (EmitterShapeSettings shapeSettings : this.getEmitterShapeSettings()) {
@@ -730,7 +732,7 @@ public class ParticleEditorInspector extends SingleWindowInspector {
                 matrixStack.matrixPop();
             }
             if (this.renderDirection) {
-                VertexConsumer debugBuilder = bufferSource.getBuffer(RenderType.lineStrip());
+                VertexConsumer debugBuilder = bufferSource.getBuffer(RenderTypes.lines());
                 matrixStack.matrixPush();
                 matrixStack.translate(-camera.position().x, -camera.position().y, -camera.position().z);
                 matrixStack.matrixPush();
@@ -740,17 +742,17 @@ public class ParticleEditorInspector extends SingleWindowInspector {
                 Matrix4f pose = matrixStack.position();
 
                 Vector3f direction = this.getParticleSettings().initialDirection().normalize(new Vector3f()).mul(this.getParticleSettings().particleSpeed() * 10);
-                debugBuilder.addVertex(pose, 0, 0, 0).setColor(1, 1f, 1f, 1).setNormal(matrixStack.pose(), direction.x, direction.y, direction.z);
-                debugBuilder.addVertex(pose, direction.x, direction.y, direction.z).setColor(1f, 0.15f, 0.15f, 1f).setNormal(matrixStack.pose(), direction.x, direction.y, direction.z);
+                debugBuilder.addVertex(pose, 0, 0, 0).setColor(1, 1f, 1f, 1).setNormal(matrixStack.pose(), direction.x, direction.y, direction.z).setLineWidth(1.0F);
+                debugBuilder.addVertex(pose, direction.x, direction.y, direction.z).setColor(1f, 0.15f, 0.15f, 1f).setNormal(matrixStack.pose(), direction.x, direction.y, direction.z).setLineWidth(1.0F);
 
                 if (this.getParticleSettings().randomInitialDirection()) {
                     Vector3f minDirection = this.getParticleSettings().initialDirection().add(this.getParticleSettings().initialDirectionVariation().mul(-1, new Vector3f()), new Vector3f()).mul(this.getParticleSettings().particleSpeed() * 10);
                     Vector3f maxDirection = this.getParticleSettings().initialDirection().add(this.getParticleSettings().initialDirectionVariation(), new Vector3f()).mul(this.getParticleSettings().particleSpeed() * 10);
-                    debugBuilder.addVertex(pose, 0, 0, 0).setColor(1, 1f, 1f, 1).setNormal(matrixStack.pose(), minDirection.x, minDirection.y, minDirection.z);
-                    debugBuilder.addVertex(pose, minDirection.x, minDirection.y, minDirection.z).setColor(0.15f, 0.15f, 1f, 1f).setNormal(matrixStack.pose(), minDirection.x, minDirection.y, minDirection.z);
+                    debugBuilder.addVertex(pose, 0, 0, 0).setColor(1, 1f, 1f, 1).setNormal(matrixStack.pose(), minDirection.x, minDirection.y, minDirection.z).setLineWidth(1.0F);
+                    debugBuilder.addVertex(pose, minDirection.x, minDirection.y, minDirection.z).setColor(0.15f, 0.15f, 1f, 1f).setNormal(matrixStack.pose(), minDirection.x, minDirection.y, minDirection.z).setLineWidth(1.0F);
 
-                    debugBuilder.addVertex(pose, 0, 0, 0).setColor(1, 1f, 1f, 1).setNormal(matrixStack.pose(), maxDirection.x, maxDirection.y, maxDirection.z);
-                    debugBuilder.addVertex(pose, maxDirection.x, maxDirection.y, maxDirection.z).setColor(0.15f, 0.15f, 1f, 1f).setNormal(matrixStack.pose(), maxDirection.x, maxDirection.y, maxDirection.z);
+                    debugBuilder.addVertex(pose, 0, 0, 0).setColor(1, 1f, 1f, 1).setNormal(matrixStack.pose(), maxDirection.x, maxDirection.y, maxDirection.z).setLineWidth(1.0F);
+                    debugBuilder.addVertex(pose, maxDirection.x, maxDirection.y, maxDirection.z).setColor(0.15f, 0.15f, 1f, 1f).setNormal(matrixStack.pose(), maxDirection.x, maxDirection.y, maxDirection.z).setLineWidth(1.0F);
                 }
 
                 matrixStack.matrixPop();

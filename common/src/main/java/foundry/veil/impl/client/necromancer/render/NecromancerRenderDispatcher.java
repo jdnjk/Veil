@@ -1,44 +1,38 @@
 package foundry.veil.impl.client.necromancer.render;
 
-import com.mojang.renderpearl.backend.opengl.GlStateManager;
-import com.mojang.blaze3d.vertex.BufferBuilder;
-import com.mojang.blaze3d.vertex.ByteBufferBuilder;
-import com.mojang.blaze3d.vertex.MeshData;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import foundry.veil.api.client.necromancer.Skeleton;
 import foundry.veil.api.client.necromancer.render.NecromancerRenderer;
 import foundry.veil.api.client.necromancer.render.Skin;
-import foundry.veil.api.client.render.VeilRenderSystem;
+import foundry.veil.api.client.render.CachedBufferSource;
 import foundry.veil.api.client.render.profiler.VeilRenderProfiler;
 import foundry.veil.api.client.render.rendertype.VeilRenderType;
-import foundry.veil.api.client.render.shader.block.DynamicShaderBlock;
-import foundry.veil.api.client.render.shader.block.ShaderBlock;
-import foundry.veil.api.client.render.vertex.VertexArray;
 import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import it.unimi.dsi.fastutil.floats.FloatList;
-import it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
-import it.unimi.dsi.fastutil.objects.Object2ObjectArrayMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Matrix4x3f;
-import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.List;
-import java.util.ListIterator;
 import java.util.Map;
+import java.util.Objects;
 
-import static org.lwjgl.opengl.ARBDirectStateAccess.glNamedBufferData;
-import static org.lwjgl.opengl.GL15C.*;
-import static org.lwjgl.opengl.GL31C.GL_UNIFORM_BUFFER;
-
+/**
+ * <p>Collects and draws necromancer skins.</p>
+ *
+ * <p>Since 26.3 entities are <em>submitted</em> before the level frame graph executes, so skins drawn from an entity
+ * renderer are always batched and drawn when {@link #end()} is called from the render stage event. Bone and instance
+ * data is uploaded into transient GPU memory per draw, so no persistent GPU buffers are owned here.</p>
+ */
 @ApiStatus.Internal
 public class NecromancerRenderDispatcher {
 
@@ -46,58 +40,50 @@ public class NecromancerRenderDispatcher {
     private static final Immediate IMMEDIATE = new Immediate();
     private static final int BASE_INSTANCES = 100;
 
-    private static DynamicShaderBlock<?> boneBlock;
-    private static int boneBuffer;
-    private static int instancedBuffer;
-    private static ByteBufferBuilder boneBuilder;
-    private static boolean drawing;
+    private static @Nullable ByteBuffer boneData;
+    private static @Nullable ByteBuffer immediateInstanceData;
 
-    public static void begin() {
-        drawing = true;
-        BATCHED.begin();
-    }
-
+    /**
+     * Draws all batched skins and geometry.
+     */
     public static void end() {
         BATCHED.end();
-        drawing = false;
+        IMMEDIATE.flush();
     }
 
     public static void delete() {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            glDeleteBuffers(stack.ints(boneBuffer, instancedBuffer));
+        BATCHED.clear();
+        IMMEDIATE.free();
+        if (boneData != null) {
+            MemoryUtil.memFree(boneData);
+            boneData = null;
         }
-        boneBlock = null;
-        boneBuffer = 0;
-        instancedBuffer = 0;
-        if (boneBuilder != null) {
-            boneBuilder.close();
-            boneBuilder = null;
+        if (immediateInstanceData != null) {
+            MemoryUtil.memFree(immediateInstanceData);
+            immediateInstanceData = null;
         }
     }
 
+    /**
+     * @return The renderer to use from entity renderers. This is always batched in 26.3
+     */
     public static NecromancerRenderer getRenderer() {
-        return drawing ? BATCHED : IMMEDIATE;
+        return BATCHED;
     }
 
-    private static void updateBlockSize(int skeletonCount, int dataSize) {
-        if (boneBlock == null) {
-            boneBuffer = GlStateManager._glGenBuffers();
-            boneBlock = ShaderBlock.wrapper(ShaderBlock.BufferBinding.UNIFORM, boneBuffer);
-        }
+    /**
+     * @return A renderer that draws immediately into the current draw framebuffer. This must not be used while a
+     * vanilla render pass is open or before the level frame graph has executed
+     */
+    public static NecromancerRenderer getImmediateRenderer() {
+        return IMMEDIATE;
+    }
 
-        if (boneBlock.getSize() < Skeleton.UNIFORM_STRIDE * skeletonCount * dataSize) {
-            int newSize = (int) (skeletonCount * 1.5 * dataSize);
-            boneBlock.setSize(Skeleton.UNIFORM_STRIDE * newSize);
-
-            VeilRenderSystem.renderer().getShaderDefinitions().set("NECROMANCER_BONE_BUFFER_SIZE", Long.toString(newSize));
-            if (VeilRenderSystem.directStateAccessSupported()) {
-                glNamedBufferData(boneBuffer, boneBlock.getSize(), GL_DYNAMIC_DRAW);
-            } else {
-                glBindBuffer(GL_UNIFORM_BUFFER, boneBuffer);
-                glBufferData(GL_UNIFORM_BUFFER, boneBlock.getSize(), GL_DYNAMIC_DRAW);
-                glBindBuffer(GL_UNIFORM_BUFFER, 0);
-            }
+    private static ByteBuffer getBoneData() {
+        if (boneData == null) {
+            boneData = MemoryUtil.memCalloc(Skin.BONE_BUFFER_SIZE);
         }
+        return boneData;
     }
 
     private static abstract class RendererImpl implements NecromancerRenderer {
@@ -109,6 +95,11 @@ public class NecromancerRenderDispatcher {
         protected int b;
         protected int a;
         protected final Matrix4f transform = new Matrix4f();
+        protected @Nullable CachedBufferSource bufferSource;
+
+        protected RendererImpl() {
+            this.reset();
+        }
 
         @Override
         public void setUv1(int u, int v) {
@@ -151,6 +142,39 @@ public class NecromancerRenderDispatcher {
         public void setTransform(Matrix4fc transform) {
             this.transform.set(transform);
         }
+
+        @Override
+        public @NotNull VertexConsumer getBuffer(@NotNull RenderType renderType) {
+            if (this.bufferSource == null) {
+                this.bufferSource = new CachedBufferSource();
+            }
+            return this.bufferSource.getBuffer(renderType);
+        }
+
+        public void flush() {
+            if (this.bufferSource != null) {
+                this.bufferSource.endBatch();
+            }
+        }
+
+        public void free() {
+            if (this.bufferSource != null) {
+                this.bufferSource.free();
+                this.bufferSource = null;
+            }
+        }
+
+        protected static void putInstance(ByteBuffer buffer, int index, int overlay, int light, int r, int g, int b, int a) {
+            int offset = index * Skin.INSTANCE_SIZE;
+            buffer.put(offset, (byte) overlay);
+            buffer.put(offset + 1, (byte) light);
+            buffer.put(offset + 2, (byte) r);
+            buffer.put(offset + 3, (byte) g);
+            buffer.put(offset + 4, (byte) b);
+            buffer.put(offset + 5, (byte) a);
+            buffer.put(offset + 6, (byte) 0);
+            buffer.put(offset + 7, (byte) 0);
+        }
     }
 
     public static class Immediate extends RendererImpl {
@@ -163,107 +187,70 @@ public class NecromancerRenderDispatcher {
 
         @Override
         public void draw(RenderType renderType, Skeleton skeleton, Skin skin, float partialTicks) {
+            RenderSystem.assertOnRenderThread();
+            // Keep draw order: anything written into the buffers before this skin is drawn first
+            this.flush();
+
             VeilRenderProfiler profiler = VeilRenderProfiler.get();
             profiler.push("necromancer_draw_immediate_" + VeilRenderType.getName(renderType));
-            try (MemoryStack stack = MemoryStack.stackPush()) {
-                ByteBuffer instancedData = stack.malloc(8);
-                instancedData.put(0, (byte) this.overlay);
-                instancedData.put(1, (byte) this.light);
-                instancedData.put(2, (byte) this.r);
-                instancedData.put(3, (byte) this.g);
-                instancedData.put(4, (byte) this.b);
-                instancedData.put(5, (byte) this.a);
-                instancedData.put(6, (byte) 0);
-                instancedData.put(7, (byte) 0);
-                this.affineTransform.set(this.transform);
-
-                if (instancedBuffer == 0) {
-                    instancedBuffer = GlStateManager._glGenBuffers();
-                }
-                if (boneBuilder == null) {
-                    boneBuilder = new ByteBufferBuilder(BASE_INSTANCES * Skeleton.UNIFORM_STRIDE);
-                }
-                VertexArray.upload(instancedBuffer, instancedData, VertexArray.DrawUsage.DYNAMIC);
-                updateBlockSize(1, skin.getSkeletonDataSize());
-                skin.render(renderType, List.of(this.affineTransform), List.of(skeleton), instancedBuffer, boneBuilder, boneBuffer, boneBlock, FloatList.of(partialTicks));
+            if (immediateInstanceData == null) {
+                immediateInstanceData = MemoryUtil.memAlloc(Skin.INSTANCE_SIZE);
             }
+            putInstance(immediateInstanceData, 0, this.overlay, this.light, this.r, this.g, this.b, this.a);
+            this.affineTransform.set(this.transform);
+            skin.render(renderType, List.of(this.affineTransform), List.of(skeleton), immediateInstanceData, getBoneData(), FloatList.of(partialTicks));
             profiler.pop();
-        }
-
-        @Override
-        public @NotNull VertexConsumer getBuffer(@NotNull RenderType renderType) {
-            return Minecraft.getInstance().renderBuffers().bufferSource().getBuffer(renderType);
         }
     }
 
     public static class Batched extends RendererImpl {
 
-        private final List<ByteBufferBuilder> bufferBuilderList;
-        private final Int2ObjectMap<SkeletonBatch> skeletonBatches;
-        private final Map<RenderType, BufferBuilder> buffers;
-
-        private int bufferIndex;
+        private final Map<BatchKey, SkeletonBatch> skeletonBatches;
 
         public Batched() {
-            this.bufferBuilderList = new ObjectArrayList<>();
-            this.skeletonBatches = new Int2ObjectArrayMap<>();
-            this.buffers = new Object2ObjectArrayMap<>();
+            this.skeletonBatches = new Object2ObjectLinkedOpenHashMap<>();
         }
 
         @Override
         public void draw(RenderType renderType, Skeleton skeleton, Skin skin, float partialTicks) {
-            SkeletonBatch batch = this.skeletonBatches.computeIfAbsent(skin.hashCode() * 31 + renderType.hashCode(), unused -> new SkeletonBatch(renderType, skin));
+            SkeletonBatch batch = this.skeletonBatches.computeIfAbsent(new BatchKey(skin, renderType), key -> new SkeletonBatch(key.renderType, key.skin));
             batch.add(this.transform, skeleton, this.overlay, this.light, this.r, this.g, this.b, this.a, partialTicks);
         }
 
-        @Override
-        public @NotNull VertexConsumer getBuffer(@NotNull RenderType renderType) {
-            BufferBuilder buffer = this.buffers.get(renderType);
-            if (buffer != null) {
-                return buffer;
+        public void end() {
+            RenderSystem.assertOnRenderThread();
+            VeilRenderProfiler profiler = VeilRenderProfiler.get();
+            try {
+                for (SkeletonBatch batch : this.skeletonBatches.values()) {
+                    profiler.push("necromancer_draw_batched_" + VeilRenderType.getName(batch.renderType));
+                    batch.render();
+                    profiler.pop();
+                }
+            } finally {
+                this.clear();
             }
-
-            if (this.bufferIndex >= this.bufferBuilderList.size()) {
-                ByteBufferBuilder builder = new ByteBufferBuilder(renderType.bufferSize());
-                this.bufferBuilderList.add(builder);
-                buffer = new BufferBuilder(builder, renderType.mode(), renderType.format());
-            } else {
-                buffer = new BufferBuilder(this.bufferBuilderList.get(this.bufferIndex), renderType.mode(), renderType.format());
-            }
-
-            this.bufferIndex++;
-            this.buffers.put(renderType, buffer);
-            return buffer;
-        }
-
-        public void begin() {
-            this.bufferIndex = 0;
+            this.flush();
             this.reset();
         }
 
-        public void end() {
-            VeilRenderProfiler profiler = VeilRenderProfiler.get();
-            for (SkeletonBatch batch : this.skeletonBatches.values()) {
-                profiler.push("necromancer_draw_batched_" + VeilRenderType.getName(batch.renderType));
-                batch.render();
-                profiler.pop();
-            }
+        public void clear() {
+            this.skeletonBatches.values().forEach(SkeletonBatch::free);
             this.skeletonBatches.clear();
+        }
+    }
 
-            for (Map.Entry<RenderType, BufferBuilder> entry : this.buffers.entrySet()) {
-                try (MeshData data = entry.getValue().build()) {
-                    if (data != null) {
-                        entry.getKey().draw(data);
-                    }
-                }
-            }
-            this.buffers.clear();
+    /**
+     * Skins and render types are compared by identity.
+     */
+    private record BatchKey(Skin skin, RenderType renderType) {
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof BatchKey(Skin otherSkin, RenderType otherType) && this.skin == otherSkin && this.renderType == otherType;
+        }
 
-            ListIterator<ByteBufferBuilder> iterator = this.bufferBuilderList.listIterator(this.bufferIndex);
-            while (iterator.hasNext()) {
-                iterator.next().close();
-                iterator.remove();
-            }
+        @Override
+        public int hashCode() {
+            return System.identityHashCode(this.skin) * 31 + System.identityHashCode(this.renderType);
         }
     }
 
@@ -284,40 +271,28 @@ public class NecromancerRenderDispatcher {
             this.skeletons = new ObjectArrayList<>();
             this.partialTicks = new FloatArrayList();
 
-            this.instancedData = MemoryUtil.memAlloc(BASE_INSTANCES * 8); // Save space for 100 instances
+            this.instancedData = MemoryUtil.memAlloc(BASE_INSTANCES * Skin.INSTANCE_SIZE); // Save space for 100 instances
         }
 
         public void add(Matrix4fc transform, Skeleton skeleton, int overlay, int light, int r, int g, int b, int a, float partialTicks) {
-            if (this.instancedData.capacity() - this.instancedData.position() < 8) {
-                this.instancedData = MemoryUtil.memRealloc(this.instancedData, (int) (this.instancedData.capacity() * 1.5));
+            int index = this.skeletons.size();
+            if (this.instancedData.capacity() < (index + 1) * Skin.INSTANCE_SIZE) {
+                this.instancedData = MemoryUtil.memRealloc(this.instancedData, (int) (this.instancedData.capacity() * 1.5) + Skin.INSTANCE_SIZE);
             }
-            this.instancedData.put((byte) overlay);
-            this.instancedData.put((byte) light);
-            this.instancedData.put((byte) r);
-            this.instancedData.put((byte) g);
-            this.instancedData.put((byte) b);
-            this.instancedData.put((byte) a);
-            this.instancedData.put((byte) 0);
-            this.instancedData.put((byte) 0);
+            RendererImpl.putInstance(this.instancedData, index, overlay, light, r, g, b, a);
             this.transforms.add(new Matrix4x3f().set(transform));
             this.skeletons.add(skeleton);
             this.partialTicks.add(partialTicks);
         }
 
         public void render() {
-            try {
-                if (instancedBuffer == 0) {
-                    instancedBuffer = GlStateManager._glGenBuffers();
-                }
-                if (boneBuilder == null) {
-                    boneBuilder = new ByteBufferBuilder(BASE_INSTANCES * Skeleton.UNIFORM_STRIDE);
-                }
-                this.instancedData.flip();
-                VertexArray.upload(instancedBuffer, this.instancedData, VertexArray.DrawUsage.DYNAMIC);
-                updateBlockSize(this.skeletons.size(), this.skin.getSkeletonDataSize());
-                this.skin.render(this.renderType, this.transforms, this.skeletons, instancedBuffer, boneBuilder, boneBuffer, boneBlock, this.partialTicks);
-            } finally {
+            this.skin.render(this.renderType, this.transforms, this.skeletons, Objects.requireNonNull(this.instancedData), getBoneData(), this.partialTicks);
+        }
+
+        public void free() {
+            if (this.instancedData != null) {
                 MemoryUtil.memFree(this.instancedData);
+                this.instancedData = null;
             }
         }
     }

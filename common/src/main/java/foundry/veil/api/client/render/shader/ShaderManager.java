@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonDeserializer;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonSyntaxException;
+import com.mojang.blaze3d.systems.RenderSystem;
 import foundry.veil.Veil;
 import foundry.veil.VeilClient;
 import foundry.veil.api.client.render.VeilRenderSystem;
@@ -564,6 +565,9 @@ public class ShaderManager implements PreparableReloadListener, Closeable {
 
     @ApiStatus.Internal
     public void addMacros(Map<String, String> macros) {
+        if (RenderSystem.getDevice().getDeviceInfo().isZZeroToOne()) {
+            macros.put("VEIL_DEPTH_ZERO_TO_ONE", "1");
+        }
         long mask = this.supportedFeatures;
         while (mask != 0) {
             int ordinal = Long.numberOfTrailingZeros(mask);

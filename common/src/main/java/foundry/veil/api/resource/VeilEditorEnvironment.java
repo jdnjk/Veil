@@ -30,7 +30,7 @@ public interface VeilEditorEnvironment {
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     default void open(VeilResource<?> resource, Identifier editorName) {
-        ResourceFileEditor.Factory factory = VeilResourceEditorRegistry.REGISTRY.get(editorName);
+        ResourceFileEditor.Factory factory = VeilResourceEditorRegistry.REGISTRY.getValue(editorName);
         if (factory == null) {
             Veil.LOGGER.error("Failed to find editor for resource: {}", resource.resourceInfo().location());
             return;

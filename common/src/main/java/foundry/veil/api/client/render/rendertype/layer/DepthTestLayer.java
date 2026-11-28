@@ -13,7 +13,7 @@ public record DepthTestLayer(LayerTemplateValue<DepthState> mode) implements Ren
 
     @Override
     public void addShard(VeilRenderTypeBuilder builder, Object... params) {
-        builder.depthTest(this.mode.parse(params));
+        builder.depthTest(this.mode.parse(params).depthTest());
     }
 
     @Override

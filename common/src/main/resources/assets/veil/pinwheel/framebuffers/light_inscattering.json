@@ -6,5 +6,5 @@
     "blur": true
   },
   "autoClear": false,
-  "format": "RGB16F"
+  "format": "RGBA16F"
 }

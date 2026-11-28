@@ -9,7 +9,6 @@ import foundry.veil.api.client.render.VeilRenderer;
 import foundry.veil.api.client.render.dynamicbuffer.DynamicBufferType;
 import foundry.veil.api.client.render.framebuffer.AdvancedFbo;
 import foundry.veil.api.client.render.light.data.LightData;
-import foundry.veil.api.client.render.vertex.VertexArray;
 import foundry.veil.impl.client.render.light.VoxelShadowGrid;
 import it.unimi.dsi.fastutil.objects.Object2ObjectArrayMap;
 import net.minecraft.resources.Identifier;
@@ -85,7 +84,7 @@ public final class LightRenderer implements NativeResource {
                     VoxelShadowGrid.setup();
                     setupDDA = true;
                 }
-                ddalightRenderer.uploadVoxelGridUniforms(VoxelShadowGrid.getTextureId(), VoxelShadowGrid.getUniformGridPos());
+                ddalightRenderer.uploadVoxelGridUniforms(VoxelShadowGrid.getTextureView(), VoxelShadowGrid.getUniformGridPos());
             }
             lightRenderer.renderLights(this);
 
@@ -106,7 +105,6 @@ public final class LightRenderer implements NativeResource {
             return false;
         }
 
-        VertexArray.unbind();
         return true;
     }
 

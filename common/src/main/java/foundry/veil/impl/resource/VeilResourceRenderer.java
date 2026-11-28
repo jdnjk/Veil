@@ -1,5 +1,6 @@
 package foundry.veil.impl.resource;
 
+import com.mojang.blaze3d.Blaze3D;
 import foundry.imgui.api.ImGuiMC;
 import foundry.veil.api.client.imgui.VeilImGuiUtil;
 import foundry.veil.api.client.render.VeilRenderSystem;
@@ -12,7 +13,6 @@ import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiDragDropFlags;
 import imgui.flag.ImGuiStyleVar;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import net.minecraft.util.Util;
 import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.ApiStatus;
 
@@ -68,7 +68,7 @@ public class VeilResourceRenderer {
             if (ImGui.selectable("##open_folder")) {
                 Path file = info.modResourcePath() != null ? info.modResourcePath() : info.filePath();
                 if (file.getParent() != null) {
-                    Util.getPlatform().openFile(file.getParent().toFile());
+                    Blaze3D.openPath(file.getParent());
                 }
             }
 

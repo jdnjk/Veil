@@ -21,6 +21,7 @@ import imgui.flag.ImGuiStyleVar;
 import imgui.flag.ImGuiTreeNodeFlags;
 import imgui.type.ImString;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.ApiStatus;
@@ -94,17 +95,18 @@ public class ResourceManagerInspector extends SingleWindowInspector {
 
                     ImGui.pushStyleColor(ImGuiCol.Text, color);
                     ImGui.sameLine();
-                    int icon = pack.getTexture();
+                    DynamicTexture icon = pack.getTexture();
 
-                    if (icon != 0) {
+                    if (icon != null) {
                         float size = ImGui.getTextLineHeight();
 
                         ImVec2 cursorScreenPos = ImGui.getCursorScreenPos();
                         float minX = cursorScreenPos.x;
                         float minY = cursorScreenPos.y + ITEM_VERTICAL_PADDING + 1.0f;
 
-                        ImGui.getWindowDrawList().addImage(icon, minX, minY, minX + size, minY + size);
-
+                        ImGui.setCursorScreenPos(minX, minY);
+                        ImGuiMC.image(VeilImGuiUtil.getTexture(icon), size, size);
+                        ImGui.sameLine();
                         ImGui.setCursorScreenPos(minX + size + ITEM_VERTICAL_PADDING + 1.0f, cursorScreenPos.y);
                     } else {
                         VeilImGuiUtil.icon(0xF523, color);

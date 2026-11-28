@@ -18,7 +18,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.PreparableReloadListener;
-import net.minecraft.server.packs.resources.ReloadableResourceManager;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
@@ -48,13 +47,11 @@ public class EditorManager implements VeilEditorEnvironment, PreparableReloadLis
     private boolean registered;
 
     @ApiStatus.Internal
-    public EditorManager(ReloadableResourceManager resourceManager) {
+    public EditorManager() {
         this.editors = new TreeMap<>(Comparator.comparing(inspector -> inspector.getClass().getSimpleName()));
         this.resourceFileEditors = new Object2ObjectArrayMap<>();
         this.enabled = false;
         this.registered = false;
-
-        resourceManager.registerReloadListener(this);
     }
 
     @ApiStatus.Internal

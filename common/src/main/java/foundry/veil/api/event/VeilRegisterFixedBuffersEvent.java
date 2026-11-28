@@ -1,5 +1,7 @@
 package foundry.veil.api.event;
 
+import foundry.veil.api.client.render.CachedBufferSource;
+import foundry.veil.impl.client.render.pipeline.RenderStageDispatcher;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import org.jetbrains.annotations.Nullable;
 
@@ -12,6 +14,13 @@ import org.jetbrains.annotations.Nullable;
 @FunctionalInterface
 public interface VeilRegisterFixedBuffersEvent {
 
+
+    /**
+     * The source for geometry deferred to a registered stage. Vanilla feature submission does not use this source.
+     */
+    static CachedBufferSource buffers() {
+        return RenderStageDispatcher.fixedBuffers();
+    }
     /**
      * Registers fixed render types. The stage determines when the buffer should be finished and the render type is the layer to finish.
      *

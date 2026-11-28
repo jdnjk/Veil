@@ -14,7 +14,7 @@ public record PatchesLayer(int patchVertices) implements RenderTypeLayer {
 
     @Override
     public void addShard(VeilRenderTypeBuilder builder, Object... params) {
-        builder.addLayer(VeilRenderBridge.patchState(this.patchVertices));
+        // Tessellation patches are not part of a Minecraft 26.3 render pipeline
     }
 
     @Override

@@ -4,7 +4,6 @@ import com.mojang.serialization.MapCodec;
 import foundry.veil.api.client.registry.RenderTypeLayerRegistry;
 import foundry.veil.api.client.render.rendertype.VeilRenderTypeBuilder;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.RenderStateShard;
 
 public record VanillaShaderLayer(LayerTemplateValue<String> shaderName) implements RenderTypeLayer {
 
@@ -15,7 +14,8 @@ public record VanillaShaderLayer(LayerTemplateValue<String> shaderName) implemen
     @Override
     public void addShard(VeilRenderTypeBuilder builder, Object... params) {
         String shaderId = this.shaderName.parse(params);
-        builder.shaderState(new RenderStateShard.ShaderStateShard(() -> Minecraft.getInstance().gameRenderer.getShader(shaderId)));
+        // Minecraft 26.3 no longer exposes named vanilla shaders; the pipeline is chosen when the render type is created
+        throw new UnsupportedOperationException("Vanilla shader layers are not supported in Minecraft 26.3, use a render pipeline instead");
     }
 
     @Override

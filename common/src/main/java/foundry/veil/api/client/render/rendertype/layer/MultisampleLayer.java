@@ -21,7 +21,7 @@ public record MultisampleLayer(boolean enabled) implements RenderTypeLayer {
     @Override
     public void addShard(VeilRenderTypeBuilder builder, Object... params) {
         if (this.enabled) {
-            builder.addLayer(VeilRenderBridge.multisampleState());
+            // Multisampling is decided by the render target in Minecraft 26.3
         }
     }
 

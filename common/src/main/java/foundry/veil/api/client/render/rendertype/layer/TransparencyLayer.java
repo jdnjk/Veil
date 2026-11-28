@@ -4,7 +4,6 @@ import com.mojang.serialization.MapCodec;
 import foundry.veil.api.client.registry.RenderTypeLayerRegistry;
 import foundry.veil.api.client.render.rendertype.VeilRenderType;
 import foundry.veil.api.client.render.rendertype.VeilRenderTypeBuilder;
-import net.minecraft.client.renderer.RenderStateShard;
 
 public record TransparencyLayer(LayerTemplateValue<BlendState> mode) implements RenderTypeLayer {
 
@@ -14,7 +13,7 @@ public record TransparencyLayer(LayerTemplateValue<BlendState> mode) implements 
 
     @Override
     public void addShard(VeilRenderTypeBuilder builder, Object... params) {
-        builder.transparencyState(this.mode.parse(params).shard);
+        builder.transparency(this.mode.parse(params));
     }
 
     @Override
@@ -23,21 +22,21 @@ public record TransparencyLayer(LayerTemplateValue<BlendState> mode) implements 
     }
 
     public enum BlendState {
-        NONE(VeilRenderType.noTransparencyShard()),
-        ADDITIVE(VeilRenderType.additiveTransparencyShard()),
-        LIGHTNING(VeilRenderType.lightningTransparencyShard()),
-        GLINT(VeilRenderType.glintTransparencyShard()),
-        CRUMBLING(VeilRenderType.crumblingTransparencyShard()),
-        TRANSLUCENT(VeilRenderType.translucentTransparencyShard());
+        NONE(VeilRenderType.Transparency.NONE),
+        ADDITIVE(VeilRenderType.Transparency.ADDITIVE),
+        LIGHTNING(VeilRenderType.Transparency.LIGHTNING),
+        GLINT(VeilRenderType.Transparency.GLINT),
+        CRUMBLING(VeilRenderType.Transparency.CRUMBLING),
+        TRANSLUCENT(VeilRenderType.Transparency.TRANSLUCENT);
 
-        private final RenderStateShard.TransparencyStateShard shard;
+        private final VeilRenderType.Transparency transparency;
 
-        BlendState(RenderStateShard.TransparencyStateShard shard) {
-            this.shard = shard;
+        BlendState(VeilRenderType.Transparency transparency) {
+            this.transparency = transparency;
         }
 
-        public RenderStateShard.TransparencyStateShard getShard() {
-            return this.shard;
+        public VeilRenderType.Transparency transparency() {
+            return this.transparency;
         }
     }
 }

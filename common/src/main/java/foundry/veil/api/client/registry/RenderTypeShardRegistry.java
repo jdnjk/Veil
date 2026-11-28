@@ -2,7 +2,6 @@ package foundry.veil.api.client.registry;
 
 import foundry.veil.api.client.render.rendertype.VeilRenderType;
 import foundry.veil.ext.CompositeStateExtension;
-import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import org.jetbrains.annotations.ApiStatus;
 

@@ -1,6 +1,7 @@
 package foundry.veil.api.client.util;
 
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
 import com.mojang.renderpearl.api.vertex.VertexFormatElement;
 import com.mojang.datafixers.util.Either;
@@ -58,8 +59,8 @@ public class VertexFormatCodec {
         }
         return DataResult.error(() -> "Unknown mode: " + name.toLowerCase(Locale.ROOT));
     }, usage -> DataResult.success(usage.name().toLowerCase(Locale.ROOT)));
-    public static final Codec<VertexFormat.Mode> MODE_CODEC = Codec.STRING.flatXmap(name -> {
-        for (VertexFormat.Mode mode : VertexFormat.Mode.values()) {
+    public static final Codec<PrimitiveTopology> MODE_CODEC = Codec.STRING.flatXmap(name -> {
+        for (PrimitiveTopology mode : PrimitiveTopology.values()) {
             if (mode.name().equalsIgnoreCase(name)) {
                 return DataResult.success(mode);
             }

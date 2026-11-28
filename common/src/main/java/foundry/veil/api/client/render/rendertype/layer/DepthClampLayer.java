@@ -21,7 +21,7 @@ public record DepthClampLayer(boolean enabled) implements RenderTypeLayer {
     @Override
     public void addShard(VeilRenderTypeBuilder builder, Object... params) {
         if (this.enabled) {
-            builder.addLayer(VeilRenderBridge.depthClampState());
+            // Depth clamp is not part of a Minecraft 26.3 render pipeline
         }
     }
 

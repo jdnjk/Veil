@@ -16,12 +16,8 @@ public record OutputLayer(LayerTemplateValue<Identifier> framebufferId) implemen
 
     @Override
     public void addShard(VeilRenderTypeBuilder builder, Object... params) {
-        Identifier id = this.framebufferId.parse(params);
-        if (VeilFramebuffers.BLOOM.equals(id)) {
-            builder.outputState(VeilRenderSystem.BLOOM_SHARD);
-        } else {
-            builder.outputState(VeilRenderBridge.outputState(id));
-        }
+        // Render targets are selected by the render pass in Minecraft 26.3, so the framebuffer id is not part of the
+        // render type any more.
     }
 
     @Override

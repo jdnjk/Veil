@@ -20,7 +20,7 @@ public record SeamlessCubemapLayer(boolean enabled) implements RenderTypeLayer {
     @Override
     public void addShard(VeilRenderTypeBuilder builder, Object... params) {
         if (this.enabled) {
-            builder.addLayer(VeilRenderBridge.seamlessCubeMapState());
+            // Seamless cubemaps are a global sampler state in Minecraft 26.3
         }
     }
 

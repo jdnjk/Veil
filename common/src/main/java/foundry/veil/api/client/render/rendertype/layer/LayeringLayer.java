@@ -4,7 +4,7 @@ import com.mojang.serialization.MapCodec;
 import foundry.veil.api.client.registry.RenderTypeLayerRegistry;
 import foundry.veil.api.client.render.rendertype.VeilRenderType;
 import foundry.veil.api.client.render.rendertype.VeilRenderTypeBuilder;
-import net.minecraft.client.renderer.RenderStateShard;
+import net.minecraft.client.renderer.rendertype.LayeringTransform;
 
 public record LayeringLayer(LayerTemplateValue<LayeringState> mode) implements RenderTypeLayer {
 
@@ -14,7 +14,7 @@ public record LayeringLayer(LayerTemplateValue<LayeringState> mode) implements R
 
     @Override
     public void addShard(VeilRenderTypeBuilder builder, Object... params) {
-        builder.layeringState(this.mode.parse(params).shard);
+        builder.layering(this.mode.parse(params).transform());
     }
 
     @Override
@@ -23,18 +23,21 @@ public record LayeringLayer(LayerTemplateValue<LayeringState> mode) implements R
     }
 
     public enum LayeringState {
-        NONE(VeilRenderType.noLayering()),
-        POLYGON_OFFSET(VeilRenderType.polygonOffsetLayering()),
-        VIEW_OFFSET(VeilRenderType.viewOffsetLayering());
+        NONE(LayeringTransform.NO_LAYERING),
+        /**
+         * Polygon offset is not part of a 26.3 render pipeline, so this falls back to no layering.
+         */
+        POLYGON_OFFSET(LayeringTransform.NO_LAYERING),
+        VIEW_OFFSET(LayeringTransform.VIEW_OFFSET_Z_LAYERING);
 
-        private final RenderStateShard.LayeringStateShard shard;
+        private final LayeringTransform transform;
 
-        LayeringState(RenderStateShard.LayeringStateShard shard) {
-            this.shard = shard;
+        LayeringState(LayeringTransform transform) {
+            this.transform = transform;
         }
 
-        public RenderStateShard.LayeringStateShard getShard() {
-            return this.shard;
+        public LayeringTransform transform() {
+            return this.transform;
         }
     }
 }

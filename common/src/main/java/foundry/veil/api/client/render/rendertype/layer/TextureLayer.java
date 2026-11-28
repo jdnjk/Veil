@@ -5,7 +5,6 @@ import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import foundry.veil.api.client.registry.RenderTypeLayerRegistry;
 import foundry.veil.api.client.render.rendertype.VeilRenderTypeBuilder;
-import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.resources.Identifier;
 
 public record TextureLayer(LayerTemplateValue<Identifier> texture,
@@ -20,8 +19,7 @@ public record TextureLayer(LayerTemplateValue<Identifier> texture,
 
     @Override
     public void addShard(VeilRenderTypeBuilder builder, Object... params) {
-        Identifier location = this.texture.parse(params);
-        builder.textureState(new RenderStateShard.TextureStateShard(location, this.blur, this.blur));
+        builder.texture(this.texture.parse(params));
     }
 
     @Override

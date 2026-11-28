@@ -6,7 +6,6 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import foundry.veil.api.client.registry.RenderTypeLayerRegistry;
 import foundry.veil.api.client.render.rendertype.VeilRenderType;
 import foundry.veil.api.client.render.rendertype.VeilRenderTypeBuilder;
-import net.minecraft.client.renderer.RenderStateShard;
 
 public record WriteMaskLayer(boolean color, boolean depth) implements RenderTypeLayer {
 
@@ -17,17 +16,17 @@ public record WriteMaskLayer(boolean color, boolean depth) implements RenderType
 
     @Override
     public void addShard(VeilRenderTypeBuilder builder, Object... params) {
-        RenderStateShard.WriteMaskStateShard shard;
+        VeilRenderType.WriteMask mask;
         if (this.color && this.depth) {
-            shard = VeilRenderType.colorDepthWriteShard();
+            mask = VeilRenderType.WriteMask.COLOR_DEPTH;
         } else if (this.color) {
-            shard = VeilRenderType.colorWriteShard();
+            mask = VeilRenderType.WriteMask.COLOR;
         } else if (this.depth) {
-            shard = VeilRenderType.depthWriteShard();
+            mask = VeilRenderType.WriteMask.DEPTH;
         } else {
-            shard = VeilRenderType.NO_WRITE;
+            mask = VeilRenderType.WriteMask.NONE;
         }
-        builder.writeMaskState(shard);
+        builder.writeMask(mask);
     }
 
     @Override

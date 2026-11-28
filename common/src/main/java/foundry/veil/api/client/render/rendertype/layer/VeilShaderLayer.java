@@ -14,7 +14,7 @@ public record VeilShaderLayer(LayerTemplateValue<Identifier> shaderId) implement
 
     @Override
     public void addShard(VeilRenderTypeBuilder builder, Object... params) {
-        builder.shaderState(VeilRenderBridge.shaderState(this.shaderId.parse(params)));
+        builder.withShader(this.shaderId.parse(params));
     }
 
     @Override

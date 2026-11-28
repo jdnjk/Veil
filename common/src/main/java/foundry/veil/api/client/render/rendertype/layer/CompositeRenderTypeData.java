@@ -1,10 +1,10 @@
 package foundry.veil.api.client.render.rendertype.layer;
 
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
-import foundry.veil.api.client.render.VeilRenderBridge;
 import foundry.veil.api.client.render.rendertype.VeilRenderType;
 import foundry.veil.api.client.render.rendertype.VeilRenderTypeBuilder;
 import foundry.veil.api.client.util.VertexFormatCodec;
@@ -16,7 +16,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
-public record CompositeRenderTypeData(VertexFormat format, VertexFormat.Mode mode, int bufferSize,
+public record CompositeRenderTypeData(VertexFormat format, PrimitiveTopology mode, int bufferSize,
                                       boolean affectsCrumbling, boolean sort, boolean outline,
                                       List<RenderTypeLayer[]> layers) {
 
@@ -51,16 +51,15 @@ public record CompositeRenderTypeData(VertexFormat format, VertexFormat.Mode mod
     public RenderType createRenderType(String name, Object... params) {
         RenderType[] renderTypes = new RenderType[this.layers.size()];
         for (int i = 0; i < this.layers.size(); i++) {
-            RenderTypeLayer[] shards = this.layers.get(i);
-
-            VeilRenderTypeBuilder builder = VeilRenderBridge.create(RenderType.CompositeState.builder());
-            for (RenderTypeLayer shard : shards) {
-                shard.addShard(builder, params);
+            VeilRenderTypeBuilder builder = VeilRenderType.builder(name, this.format, this.mode, this.bufferSize, this.affectsCrumbling, this.sort);
+            builder.outline(this.outline ? VeilRenderType.Outline.AFFECTS_OUTLINE : VeilRenderType.Outline.NONE);
+            for (RenderTypeLayer layer : this.layers.get(i)) {
+                layer.addShard(builder, params);
             }
-
-            RenderType.CompositeState state = builder.create(this.outline);
-            renderTypes[i] = RenderType.create(name, this.format, this.mode, this.bufferSize, this.affectsCrumbling, this.sort, state);
+            renderTypes[i] = builder.create();
         }
-        return VeilRenderType.layered(renderTypes);
+        // Layered render types no longer exist in 26.3; the last layer is the closest equivalent until multi-pass
+        // submission is implemented.
+        return renderTypes[renderTypes.length - 1];
     }
 }

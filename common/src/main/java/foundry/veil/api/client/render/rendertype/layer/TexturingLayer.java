@@ -8,7 +8,6 @@ import foundry.veil.api.client.registry.RenderTypeLayerRegistry;
 import foundry.veil.api.client.render.rendertype.VeilRenderTypeBuilder;
 import net.minecraft.util.Util;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.RenderStateShard;
 import org.joml.Matrix4f;
 
 public record TexturingLayer(float scale) implements RenderTypeLayer {
@@ -20,14 +19,14 @@ public record TexturingLayer(float scale) implements RenderTypeLayer {
     @Override
     public void addShard(VeilRenderTypeBuilder builder, Object... params) {
         if (this.scale != 1) {
-            builder.texturingState(new RenderStateShard.TexturingStateShard(Veil.MODID + ":glint_texturing", () -> {
+            builder.texturing(new TextureTransform(Veil.MODID + ":glint_texturing", () -> {
                 long time = (long) ((double) Util.getMillis() * Minecraft.getInstance().options.glintSpeed().get() * 8.0);
                 float x = (float) (time % 110000L) / 110000.0F;
                 float y = (float) (time % 30000L) / 30000.0F;
                 MATRIX.setTranslation(-x, y, 0.0F);
                 MATRIX.rotateZ((float) (Math.PI / 18.0)).scale(this.scale);
-                RenderSystem.setTextureMatrix(MATRIX);
-            }, RenderSystem::resetTextureMatrix));
+                return MATRIX;
+            }));
         }
     }
 

@@ -14,7 +14,7 @@ public record OverlayLayer(boolean enabled) implements RenderTypeLayer {
 
     @Override
     public void addShard(VeilRenderTypeBuilder builder, Object... params) {
-        builder.overlayState(this.enabled ? VeilRenderType.overlay() : VeilRenderType.noOverlay());
+        builder.overlay(this.enabled);
     }
 
     @Override

@@ -14,7 +14,7 @@ public record LightmapLayer(boolean enabled) implements RenderTypeLayer {
 
     @Override
     public void addShard(VeilRenderTypeBuilder builder, Object... params) {
-        builder.lightmapState(this.enabled ? VeilRenderType.lightmap() : VeilRenderType.noLightmap());
+        builder.lightmap(this.enabled);
     }
 
     @Override

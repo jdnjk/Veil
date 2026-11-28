@@ -14,7 +14,7 @@ import imgui.flag.ImGuiStyleVar;
 import net.minecraft.client.StringSplitter;
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.Style;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.ApiStatus;
 
 import java.util.function.Consumer;
@@ -26,7 +26,7 @@ import java.util.function.Consumer;
  */
 public class VeilImGuiUtil {
 
-    public static final ResourceLocation ICON_FONT = Veil.veilPath("remixicon");
+    public static final Identifier ICON_FONT = Veil.veilPath("remixicon");
 
     /**
      * Displays a (?) with a hover tooltip. Useful for example information.
@@ -119,7 +119,7 @@ public class VeilImGuiUtil {
      *
      * @param loc The resource location
      */
-    public static void resourceLocation(ResourceLocation loc) {
+    public static void resourceLocation(Identifier loc) {
         ImGui.beginGroup();
         ImGui.textColored(colorOf(loc.getNamespace()), loc.getNamespace() + ":");
 

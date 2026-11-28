@@ -4,7 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 
@@ -96,7 +96,7 @@ public class Line {
     private TilingMode tilingMode = TilingMode.STRETCH;
     private int frequency = 1;
     private float minDistance = 0f;
-    private ResourceLocation texture = null;
+    private Identifier texture = null;
     private CurveMode curveMode = CurveMode.NONE;
 
     public Line(Vec3[] points, int color, Function<Float, Float> widthFunction) {
@@ -117,7 +117,7 @@ public class Line {
         this.tilingMode = tilingMode;
     }
 
-    public void setTexture(ResourceLocation texture) {
+    public void setTexture(Identifier texture) {
         this.texture = texture;
     }
 
@@ -186,7 +186,7 @@ public class Line {
         return minDistance;
     }
 
-    public ResourceLocation getTexture() {
+    public Identifier getTexture() {
         return texture;
     }
 

@@ -12,14 +12,14 @@ import foundry.veil.api.client.render.post.PostProcessingManager;
 import foundry.veil.ext.RenderTargetExtension;
 import foundry.veil.impl.client.render.dynamicbuffer.DynamicBufferManager;
 import net.minecraft.client.Minecraft;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.profiling.ProfilerFiller;
 import org.jetbrains.annotations.ApiStatus;
 
 @ApiStatus.Internal
 public final class VeilFirstPersonRenderer {
 
-    private static final ResourceLocation FIRST_PERSON = Veil.veilPath("core/first_person");
+    private static final Identifier FIRST_PERSON = Veil.veilPath("core/first_person");
 
     private static boolean printedError;
     private static AdvancedFbo firstPerson;

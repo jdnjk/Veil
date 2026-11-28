@@ -11,7 +11,7 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Entity;
 
 import java.util.List;
@@ -100,7 +100,7 @@ public abstract class NecromancerEntityRenderer<P extends Entity & SkeletonParen
     }
 
     @Override
-    public ResourceLocation getTextureLocation(P entity) {
+    public Identifier getTextureLocation(P entity) {
         throw new UnsupportedOperationException();
     }
 }

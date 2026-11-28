@@ -11,7 +11,7 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import org.jetbrains.annotations.ApiStatus;
@@ -28,7 +28,7 @@ public class ParticleSystemManager {
     private static final double REMOVAL_DISTANCE_SQ = 128.0 * 128.0;
 
     private final List<ParticleEmitter> particleEmitters;
-    private final Set<ResourceLocation> invalidEmitters;
+    private final Set<Identifier> invalidEmitters;
     private final AtomicInteger particleCount;
 
     private ClientLevel level;
@@ -54,7 +54,7 @@ public class ParticleSystemManager {
         this.scheduler = new TickTaskSchedulerImpl();
     }
 
-    public @Nullable ParticleEmitter createEmitter(ResourceLocation name) {
+    public @Nullable ParticleEmitter createEmitter(Identifier name) {
         if (this.level == null) {
             return null;
         }

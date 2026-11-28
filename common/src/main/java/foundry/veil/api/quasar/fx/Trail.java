@@ -8,7 +8,7 @@ import foundry.veil.api.util.EnumCodec;
 import foundry.veil.impl.quasar.MathUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
@@ -42,7 +42,7 @@ public class Trail {
     private TilingMode tilingMode = TilingMode.STRETCH;
     private int frequency = 1;
     private float minDistance = 0f;
-    private ResourceLocation texture = null;
+    private Identifier texture = null;
     private boolean additive = false;
     private boolean parentRotation = false;
     private int timeout = 0;
@@ -76,7 +76,7 @@ public class Trail {
         this.tilingMode = tilingMode;
     }
 
-    public void setTexture(ResourceLocation texture) {
+    public void setTexture(Identifier texture) {
         this.texture = texture;
     }
 
@@ -121,7 +121,7 @@ public class Trail {
         this.widthFunction = widthFunction;
     }
 
-    public @Nullable ResourceLocation getTexture() {
+    public @Nullable Identifier getTexture() {
         return this.texture;
     }
 

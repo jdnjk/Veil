@@ -1,6 +1,6 @@
 package foundry.veil.impl.client.editor;
 
-import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.renderpearl.backend.opengl.GlStateManager;
 import com.mojang.blaze3d.platform.TextureUtil;
 import foundry.veil.Veil;
 import foundry.veil.api.client.editor.SingleWindowInspector;
@@ -18,12 +18,12 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.IntArraySet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.ObjectIterator;
-import net.minecraft.Util;
+import net.minecraft.util.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.ApiStatus;
 import org.lwjgl.system.NativeResource;
 
@@ -53,8 +53,8 @@ public class TextureInspector extends SingleWindowInspector {
     public static final Component FLIP_X = Component.translatable("inspector.veil.texture.toggle.flip_x");
     public static final Component FLIP_Y = Component.translatable("inspector.veil.texture.toggle.flip_y");
     public static final Component NO_TEXTURE = Component.translatable("inspector.veil.texture.asset.missing");
-    private static final ResourceLocation DEBUG_CUBEMAP_SHADER = Veil.veilPath("debug/cubemap");
-    private static final ResourceLocation DEBUG_ARRAY_SHADER = Veil.veilPath("debug/array");
+    private static final Identifier DEBUG_CUBEMAP_SHADER = Veil.veilPath("debug/cubemap");
+    private static final Identifier DEBUG_ARRAY_SHADER = Veil.veilPath("debug/array");
 
     private final IntSet texturesSet;
     private final Int2ObjectMap<OpenTexture> openTextures;

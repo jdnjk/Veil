@@ -4,7 +4,7 @@ import foundry.veil.Veil;
 import foundry.veil.api.client.imgui.VeilImGuiUtil;
 import imgui.ImGui;
 import imgui.flag.ImGuiCol;
-import net.minecraft.Util;
+import net.minecraft.util.Util;
 import net.minecraft.client.Minecraft;
 import org.apache.commons.io.IOUtils;
 

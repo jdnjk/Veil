@@ -23,11 +23,11 @@ import foundry.veil.api.screenshake.type.GlobalScreenShake;
 import foundry.veil.api.screenshake.type.LocalScreenShake;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
-import net.minecraft.commands.arguments.ResourceLocationArgument;
+import net.minecraft.commands.arguments.IdentifierArgument;
 import net.minecraft.commands.arguments.coordinates.Vec3Argument;
 import net.minecraft.commands.arguments.coordinates.WorldCoordinates;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -70,8 +70,8 @@ public class VeilForgeClientEvents {
     public static void registerClientCommands(RegisterClientCommandsEvent event) {
         CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
         LiteralArgumentBuilder<CommandSourceStack> quasarBuilder = Commands.literal("quasar");
-        quasarBuilder.then(Commands.argument("emitter", ResourceLocationArgument.id()).suggests(QuasarParticles.emitterSuggestionProvider()).then(Commands.argument("position", Vec3Argument.vec3()).executes(ctx -> {
-            ResourceLocation id = ResourceLocationArgument.getId(ctx, "emitter");
+        quasarBuilder.then(Commands.argument("emitter", IdentifierArgument.id()).suggests(QuasarParticles.emitterSuggestionProvider()).then(Commands.argument("position", Vec3Argument.vec3()).executes(ctx -> {
+            Identifier id = IdentifierArgument.getId(ctx, "emitter");
 
             CommandSourceStack source = ctx.getSource();
             ParticleSystemManager particleManager = VeilRenderSystem.renderer().getParticleManager();
@@ -91,7 +91,7 @@ public class VeilForgeClientEvents {
         dispatcher.register(quasarBuilder);
 
         if (Veil.platform().isDevelopmentEnvironment()) {
-            ResourceLocation bufferId = Veil.veilPath("forced");
+            Identifier bufferId = Veil.veilPath("forced");
             LiteralArgumentBuilder<CommandSourceStack> debugBuilder = Commands.literal("veilc");
             debugBuilder.then(Commands.literal("buffers")
                     .then(Commands.literal("enable")

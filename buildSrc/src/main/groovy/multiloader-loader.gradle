@@ -92,7 +92,7 @@ publishMods {
         repository = "FoundryMC/Veil"
         accessToken = providers.environmentVariable("GITHUB_TOKEN")
         tagName = "mc$minecraft_version-$project.version-$project.name"
-        commitish = "1.21"
+        commitish = "26.3"
 
         file.unset()
         file.unsetConvention()

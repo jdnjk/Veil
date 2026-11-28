@@ -10,10 +10,6 @@ neoForge {
     if (at.exists()) {
         accessTransformers.from(at.absolutePath)
     }
-    parchment {
-        minecraftVersion = parchment_minecraft
-        mappingsVersion = parchment_version
-    }
 }
 
 dependencies {
@@ -26,7 +22,7 @@ dependencies {
     api "gg.moonflower:molang-compiler:${molang_compiler_version}"
     api "io.github.ocelot:glsl-processor:${glsl_processor_version}"
 
-    compileOnly "foundry.imguimc:imguimc-common-${minecraft_version}:$imguimc_version"
+    compileOnly "foundry.imguimc:imguimc-common-${imguimc_minecraft_version}:$imguimc_version"
 
     testImplementation 'org.junit.jupiter:junit-jupiter-api:5.8.1'
     testImplementation 'org.joml:joml:1.10.5'

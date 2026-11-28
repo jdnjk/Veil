@@ -23,9 +23,9 @@ import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiMouseButton;
 import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImBoolean;
-import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import org.joml.*;
 
 import java.io.Reader;
@@ -39,7 +39,7 @@ import java.lang.Math;
 public class ShellInspector implements ResourceFileEditor<ShellResource> {
 
     private static final Component TITLE = Component.translatable("inspector.veil.shell.title");
-    public static final ResourceLocation RENDER_TYPE = Veil.veilPath("debug/shell");
+    public static final Identifier RENDER_TYPE = Veil.veilPath("debug/shell");
 
     private final ImBoolean open;
     private final VeilResourceManager resourceManager;

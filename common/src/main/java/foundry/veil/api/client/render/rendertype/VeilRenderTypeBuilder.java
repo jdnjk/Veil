@@ -1,7 +1,7 @@
 package foundry.veil.api.client.render.rendertype;
 
 import net.minecraft.client.renderer.RenderStateShard;
-import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderType;
 
 /**
  * Extended render type builder that adds support for custom layers.

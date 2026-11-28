@@ -1,11 +1,11 @@
 package foundry.veil.api.client.render.rendertype;
 
-import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.renderpearl.backend.opengl.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferUploader;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.MeshData;
-import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.renderpearl.api.vertex.VertexFormat;
 import foundry.veil.Veil;
 import foundry.veil.api.client.render.VeilRenderBridge;
 import foundry.veil.api.client.render.VeilRenderSystem;
@@ -15,11 +15,11 @@ import foundry.veil.impl.client.render.pipeline.CullFaceShard;
 import foundry.veil.impl.client.render.rendertype.WhiteTextureStateShard;
 import foundry.veil.mixin.rendertype.accessor.RenderStateShardAccessor;
 import foundry.veil.mixin.rendertype.accessor.RenderTypeAccessor;
-import net.minecraft.Util;
+import net.minecraft.util.Util;
 import net.minecraft.client.renderer.RenderStateShard;
-import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -61,7 +61,7 @@ public final class VeilRenderType extends RenderType {
 
     private static final ShaderStateShard PARTICLE = VeilRenderBridge.shaderState(Veil.veilPath("quasar/particle"));
 
-    private static final BiFunction<ResourceLocation, Boolean, RenderType> QUASAR_PARTICLE = Util.memoize((texture, additive) -> {
+    private static final BiFunction<Identifier, Boolean, RenderType> QUASAR_PARTICLE = Util.memoize((texture, additive) -> {
         CompositeState state = RenderType.CompositeState.builder()
                 .setShaderState(PARTICLE)
                 .setTextureState(new TextureStateShard(texture, false, false))
@@ -71,7 +71,7 @@ public final class VeilRenderType extends RenderType {
                 .createCompositeState(false);
         return create(Veil.MODID + ":quasar_particle", VeilVertexFormat.QUASAR_PARTICLE, VertexFormat.Mode.QUADS, SMALL_BUFFER_SIZE, false, true, state);
     });
-    private static final BiFunction<ResourceLocation, Boolean, RenderType> QUASAR_TRAIL = Util.memoize((texture, additive) -> {
+    private static final BiFunction<Identifier, Boolean, RenderType> QUASAR_TRAIL = Util.memoize((texture, additive) -> {
         CompositeState state = CompositeState.builder()
                 .setShaderState(RENDERTYPE_ENTITY_TRANSLUCENT_EMISSIVE_SHADER)
                 .setTextureState(new TextureStateShard(texture, false, false))
@@ -92,15 +92,15 @@ public final class VeilRenderType extends RenderType {
         return RenderType.create(Veil.MODID + ":quasar_trail", DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.TRIANGLE_STRIP, TRANSIENT_BUFFER_SIZE, false, false, state);
     }) ;
 
-    public static RenderType quasarParticle(ResourceLocation texture, boolean additive) {
+    public static RenderType quasarParticle(Identifier texture, boolean additive) {
         return QUASAR_PARTICLE.apply(texture, additive);
     }
 
-    public static RenderType quasarTrail(@Nullable ResourceLocation texture) {
+    public static RenderType quasarTrail(@Nullable Identifier texture) {
         return quasarTrail(texture, true);
     }
 
-    public static RenderType quasarTrail(@Nullable ResourceLocation texture, boolean additive) {
+    public static RenderType quasarTrail(@Nullable Identifier texture, boolean additive) {
         return texture != null ? QUASAR_TRAIL.apply(texture, additive) : NO_TEXTURE_QUASAR_TRAIL.apply(additive);
     }
 
@@ -204,7 +204,7 @@ public final class VeilRenderType extends RenderType {
      * @return The render type created or <code>null</code> if unregistered or an error occurs
      */
     @Contract(pure = true)
-    public static @Nullable RenderType get(ResourceLocation id, Object... params) {
+    public static @Nullable RenderType get(Identifier id, Object... params) {
         return VeilRenderSystem.renderer().getDynamicRenderTypeManager().get(id, params);
     }
 
@@ -216,7 +216,7 @@ public final class VeilRenderType extends RenderType {
      * @since 2.0.0
      */
     @Contract(value = "_->new", pure = true)
-    public static RenderTypeWrapper getWrapper(ResourceLocation id) {
+    public static RenderTypeWrapper getWrapper(Identifier id) {
         return new RenderTypeWrapper(id);
     }
 
@@ -329,10 +329,10 @@ public final class VeilRenderType extends RenderType {
 
         private static final Object[] NO_PARAMS = new Object[0];
 
-        private final ResourceLocation id;
+        private final Identifier id;
         private Object[] params;
 
-        private RenderTypeWrapper(ResourceLocation id) {
+        private RenderTypeWrapper(Identifier id) {
             super(id.toString(), DefaultVertexFormat.POSITION, VertexFormat.Mode.QUADS, 0, false, false, () -> {
             }, () -> {
             });

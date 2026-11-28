@@ -18,7 +18,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.DebugEntityNameGenerator;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -101,7 +101,7 @@ public class LightInspector extends SingleWindowInspector {
 
         ImGui.beginTabBar("##lights");
         for (ResourceKey<LightTypeRegistry.LightType<?>> key : this.lightTypes) {
-            ResourceLocation id = key.location();
+            Identifier id = key.location();
             if (ImGui.beginTabItem(id.toString())) {
                 this.selectedTab = key;
                 int i = 0;

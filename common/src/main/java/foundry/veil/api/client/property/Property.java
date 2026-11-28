@@ -1,7 +1,7 @@
 package foundry.veil.api.client.property;
 
 import com.google.common.base.Suppliers;
-import com.mojang.blaze3d.shaders.Uniform;
+import com.mojang.renderpearl.backend.opengl.Uniform;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import foundry.veil.api.client.registry.PropertyRegistry;

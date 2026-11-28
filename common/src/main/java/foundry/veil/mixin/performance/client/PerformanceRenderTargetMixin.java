@@ -2,13 +2,13 @@ package foundry.veil.mixin.performance.client;
 
 import com.mojang.blaze3d.pipeline.MainTarget;
 import com.mojang.blaze3d.pipeline.RenderTarget;
-import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.renderpearl.backend.opengl.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import foundry.veil.Veil;
 import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.api.client.render.shader.program.ShaderProgram;
 import foundry.veil.ext.PerformanceRenderTargetExtension;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import org.lwjgl.opengl.NVDrawTexture;
 import org.lwjgl.system.MemoryStack;
 import org.spongepowered.asm.mixin.Final;
@@ -31,7 +31,7 @@ import static org.lwjgl.opengl.GL30C.GL_DRAW_FRAMEBUFFER_BINDING;
 public abstract class PerformanceRenderTargetMixin implements PerformanceRenderTargetExtension {
 
     @Unique
-    private static final ResourceLocation veil$BLIT_SHADER = Veil.veilPath("blit_screen");
+    private static final Identifier veil$BLIT_SHADER = Veil.veilPath("blit_screen");
 
     @Shadow
     public int width;

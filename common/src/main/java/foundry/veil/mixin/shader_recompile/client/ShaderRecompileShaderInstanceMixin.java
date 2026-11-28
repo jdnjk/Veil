@@ -1,10 +1,10 @@
 package foundry.veil.mixin.shader_recompile.client;
 
-import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.renderpearl.backend.opengl.GlStateManager;
 import com.mojang.blaze3d.shaders.Program;
 import com.mojang.blaze3d.shaders.Shader;
-import com.mojang.blaze3d.shaders.Uniform;
-import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.renderpearl.backend.opengl.Uniform;
+import com.mojang.renderpearl.api.vertex.VertexFormat;
 import foundry.veil.Veil;
 import foundry.veil.api.client.render.ext.VeilDebug;
 import foundry.veil.ext.ShaderInstanceExtension;
@@ -14,7 +14,7 @@ import foundry.veil.mixin.shader_recompile.accessor.ShaderRecompileProgramAccess
 import it.unimi.dsi.fastutil.ints.Int2IntArrayMap;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import net.minecraft.client.renderer.ShaderInstance;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -222,12 +222,12 @@ public abstract class ShaderRecompileShaderInstanceMixin implements Shader, Shad
     }
 
     @Override
-    public Collection<ResourceLocation> veil$getShaderSources() {
+    public Collection<Identifier> veil$getShaderSources() {
         // TODO probably extra code for iris/sodium needed
-        ResourceLocation vertexProgramName = ResourceLocation.parse(this.vertexProgram.getName());
-        ResourceLocation fragmentProgramName = ResourceLocation.parse(this.fragmentProgram.getName());
-        ResourceLocation vertexPath = ResourceLocation.fromNamespaceAndPath(vertexProgramName.getNamespace(), "shaders/core/" + vertexProgramName.getPath() + Program.Type.VERTEX.getExtension());
-        ResourceLocation fragmentPath = ResourceLocation.fromNamespaceAndPath(fragmentProgramName.getNamespace(), "shaders/core/" + fragmentProgramName.getPath() + Program.Type.FRAGMENT.getExtension());
+        Identifier vertexProgramName = Identifier.parse(this.vertexProgram.getName());
+        Identifier fragmentProgramName = Identifier.parse(this.fragmentProgram.getName());
+        Identifier vertexPath = Identifier.fromNamespaceAndPath(vertexProgramName.getNamespace(), "shaders/core/" + vertexProgramName.getPath() + Program.Type.VERTEX.getExtension());
+        Identifier fragmentPath = Identifier.fromNamespaceAndPath(fragmentProgramName.getNamespace(), "shaders/core/" + fragmentProgramName.getPath() + Program.Type.FRAGMENT.getExtension());
         return List.of(vertexPath, fragmentPath);
     }
 

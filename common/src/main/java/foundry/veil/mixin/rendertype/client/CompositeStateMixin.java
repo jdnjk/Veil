@@ -4,7 +4,7 @@ import com.google.common.collect.ImmutableList;
 import foundry.veil.api.client.render.rendertype.VeilRenderTypeAccessor;
 import foundry.veil.ext.CompositeStateExtension;
 import net.minecraft.client.renderer.RenderStateShard;
-import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderType;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Mutable;

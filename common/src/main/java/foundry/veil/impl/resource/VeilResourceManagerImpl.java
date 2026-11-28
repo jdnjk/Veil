@@ -14,7 +14,7 @@ import foundry.veil.ext.PackResourcesExtension;
 import foundry.veil.impl.resource.loader.*;
 import it.unimi.dsi.fastutil.objects.*;
 import net.minecraft.client.Minecraft;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.PackResources;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.resources.*;
@@ -124,7 +124,7 @@ public class VeilResourceManagerImpl implements VeilResourceManager, NativeResou
         }
     }
 
-    private VeilResource<?> visitResource(@Nullable PackType packType, ResourceProvider provider, ResourceLocation loc, @Nullable Path path, @Nullable Path modResourcePath) throws IOException {
+    private VeilResource<?> visitResource(@Nullable PackType packType, ResourceProvider provider, Identifier loc, @Nullable Path path, @Nullable Path modResourcePath) throws IOException {
         for (VeilResourceLoader loader : this.loaders) {
             if (loader.canLoad(packType, loc, path, modResourcePath)) {
                 return loader.load(this, provider, packType, loc, path, modResourcePath);

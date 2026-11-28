@@ -28,7 +28,7 @@ import imgui.type.ImBoolean;
 import imgui.type.ImInt;
 import imgui.type.ImString;
 import net.minecraft.client.Minecraft;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
@@ -108,7 +108,7 @@ public class FramebufferFileEditor implements ResourceFileEditor<FramebufferReso
             ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 0, 0);
             if (ImGui.beginChild("##size", boxWidth, boxHeight, true)) {
                 FramebufferManager framebufferManager = VeilRenderSystem.renderer().getFramebufferManager();
-                ResourceLocation id = FramebufferManager.FRAMEBUFFER_LISTER.fileToId(this.resource.resourceInfo().location());
+                Identifier id = FramebufferManager.FRAMEBUFFER_LISTER.fileToId(this.resource.resourceInfo().location());
                 AdvancedFbo fbo = framebufferManager.getFramebuffer(id);
 
                 if (fbo != null) {

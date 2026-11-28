@@ -3,7 +3,7 @@ package foundry.veil.api.flare.data.model;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.Tesselator;
-import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.renderpearl.api.vertex.VertexFormat;
 import foundry.veil.api.client.render.vertex.VertexArray;
 import foundry.veil.api.flare.model.BakedShell;
 

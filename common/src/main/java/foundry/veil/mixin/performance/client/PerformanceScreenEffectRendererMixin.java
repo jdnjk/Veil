@@ -1,6 +1,6 @@
 package foundry.veil.mixin.performance.client;
 
-import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.renderpearl.backend.opengl.GlStateManager;
 import com.mojang.blaze3d.platform.Window;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -13,7 +13,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.ScreenEffectRenderer;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -29,10 +29,10 @@ public class PerformanceScreenEffectRendererMixin {
 
     @Shadow
     @Final
-    private static ResourceLocation UNDERWATER_LOCATION;
+    private static Identifier UNDERWATER_LOCATION;
 
     @Unique
-    private static final ResourceLocation BLIT_SCREEN_EFFECT_SHADER = Veil.veilPath("core/blit_screen_effect");
+    private static final Identifier BLIT_SCREEN_EFFECT_SHADER = Veil.veilPath("core/blit_screen_effect");
 
     @Inject(method = "renderTex", at = @At("HEAD"), cancellable = true)
     private static void renderTex(TextureAtlasSprite texture, PoseStack poseStack, CallbackInfo ci) {

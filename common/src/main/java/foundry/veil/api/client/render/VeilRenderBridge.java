@@ -1,7 +1,7 @@
 package foundry.veil.api.client.render;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
-import com.mojang.blaze3d.shaders.Uniform;
+import com.mojang.renderpearl.backend.opengl.Uniform;
 import com.mojang.blaze3d.vertex.PoseStack;
 import foundry.veil.api.client.render.framebuffer.AdvancedFbo;
 import foundry.veil.api.client.render.rendertype.VeilRenderTypeBuilder;
@@ -15,10 +15,10 @@ import foundry.veil.impl.client.render.shader.program.ShaderProgramImpl;
 import foundry.veil.impl.client.render.wrapper.DSAVanillaAdvancedFboWrapper;
 import foundry.veil.impl.client.render.wrapper.LegacyVanillaAdvancedFboWrapper;
 import net.minecraft.client.renderer.RenderStateShard;
-import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.culling.Frustum;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
@@ -119,7 +119,7 @@ public interface VeilRenderBridge {
      * @param shader The name of the shader to point to.
      * @return A new shader state shard for that shader
      */
-    static RenderStateShard.ShaderStateShard shaderState(ResourceLocation shader) {
+    static RenderStateShard.ShaderStateShard shaderState(Identifier shader) {
         return new ShaderProgramShard(shader);
     }
 
@@ -129,7 +129,7 @@ public interface VeilRenderBridge {
      * @param framebuffer The framebuffer to use
      * @return A new shader state shard for that shader
      */
-    static RenderStateShard.OutputStateShard outputState(ResourceLocation framebuffer) {
+    static RenderStateShard.OutputStateShard outputState(Identifier framebuffer) {
         return new AdvancedFboShard(framebuffer, () -> VeilRenderSystem.renderer().getFramebufferManager().getFramebuffer(framebuffer));
     }
 

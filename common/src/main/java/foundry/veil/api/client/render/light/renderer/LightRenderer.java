@@ -12,7 +12,7 @@ import foundry.veil.api.client.render.light.data.LightData;
 import foundry.veil.api.client.render.vertex.VertexArray;
 import foundry.veil.impl.client.render.light.VoxelShadowGrid;
 import it.unimi.dsi.fastutil.objects.Object2ObjectArrayMap;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.UnmodifiableView;
 import org.lwjgl.system.NativeResource;
@@ -35,7 +35,7 @@ import static org.lwjgl.opengl.GL11C.*;
  */
 public final class LightRenderer implements NativeResource {
 
-    private static final ResourceLocation BUFFER_ID = Veil.veilPath("lights");
+    private static final Identifier BUFFER_ID = Veil.veilPath("lights");
     private final Map<LightTypeRegistry.LightType<?>, LightTypeRenderer<?>> renderers;
     private final Map<LightTypeRegistry.LightType<?>, LightTypeRenderer<?>> renderersView;
 

@@ -29,17 +29,17 @@ import imgui.type.ImBoolean;
 import imgui.type.ImInt;
 import imgui.type.ImString;
 import net.minecraft.ChatFormatting;
-import net.minecraft.ResourceLocationException;
+import net.minecraft.IdentifierException;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.core.Holder;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.BlockHitResult;
@@ -70,7 +70,7 @@ public class ParticleEditorInspector extends SingleWindowInspector {
     private final List<String> renderStyleKeys;
     private final String[] renderStyleArray;
 
-    private final ResourceLocation[] moduleKeys;
+    private final Identifier[] moduleKeys;
     private final String[] modulesArray;
     private final ImInt selectedModule = new ImInt();
 
@@ -83,14 +83,14 @@ public class ParticleEditorInspector extends SingleWindowInspector {
     private final ImBoolean loadWindowOpen = new ImBoolean(false);
 
     public ParticleEditorInspector() {
-        this.shapeKeys = EmitterShapeRegistry.REGISTRY.keySet().stream().map(ResourceLocation::toString).toList();
+        this.shapeKeys = EmitterShapeRegistry.REGISTRY.keySet().stream().map(Identifier::toString).toList();
         this.shapeArray = Arrays.copyOf(this.shapeKeys.toArray(), this.shapeKeys.toArray().length, String[].class);
 
-        this.renderStyleKeys = RenderStyleRegistry.REGISTRY.keySet().stream().map(ResourceLocation::toString).toList();
+        this.renderStyleKeys = RenderStyleRegistry.REGISTRY.keySet().stream().map(Identifier::toString).toList();
         this.renderStyleArray = Arrays.copyOf(this.renderStyleKeys.toArray(), this.renderStyleKeys.toArray().length, String[].class);
 
-        this.moduleKeys = ParticleModuleTypeRegistry.REGISTRY.keySet().stream().sorted().toArray(ResourceLocation[]::new);
-        this.modulesArray = Arrays.stream(this.moduleKeys).map(ResourceLocation::toString).toArray(String[]::new);
+        this.moduleKeys = ParticleModuleTypeRegistry.REGISTRY.keySet().stream().sorted().toArray(Identifier[]::new);
+        this.modulesArray = Arrays.stream(this.moduleKeys).map(Identifier::toString).toArray(String[]::new);
     }
 
     @Override
@@ -209,8 +209,8 @@ public class ParticleEditorInspector extends SingleWindowInspector {
             ImGui.setNextWindowSizeConstraints(300, 300, Float.MAX_VALUE, Float.MAX_VALUE);
             if (ImGui.begin("Load Emitter", this.loadWindowOpen, ImGuiWindowFlags.NoSavedSettings)) {
                 if (ImGui.beginListBox("Emitters")) {
-                    Set<ResourceLocation> emitterLocations = QuasarParticles.registryAccess().registry(QuasarParticles.EMITTER).get().keySet();
-                    for (ResourceLocation emitter : emitterLocations) {
+                    Set<Identifier> emitterLocations = QuasarParticles.registryAccess().registry(QuasarParticles.EMITTER).get().keySet();
+                    for (Identifier emitter : emitterLocations) {
                         if (ImGui.selectable(emitter.toString())) {
                             this.createEmitterFromData(QuasarParticles.registryAccess().registry(QuasarParticles.EMITTER).get().get(emitter));
                             this.loadWindowOpen.set(false);
@@ -354,7 +354,7 @@ public class ParticleEditorInspector extends SingleWindowInspector {
 
             ImGui.pushID(i);
             if (ImGui.combo("shape", selectedShape, this.shapeArray)) {
-                ResourceLocation shapeKey = ResourceLocation.bySeparator(this.shapeKeys.get(selectedShape.get()), ':');
+                Identifier shapeKey = Identifier.bySeparator(this.shapeKeys.get(selectedShape.get()), ':');
                 EmitterShape shape = EmitterShapeRegistry.REGISTRY.get(shapeKey);
                 emitter.setShape(i, shape);
             }
@@ -495,7 +495,7 @@ public class ParticleEditorInspector extends SingleWindowInspector {
         }
 
         if (ImGui.combo("render_style", selectedRenderStyle, this.renderStyleArray)) {
-            data.setRenderStyle(RenderStyleRegistry.REGISTRY.get(ResourceLocation.parse(this.renderStyleArray[selectedRenderStyle.get()])));
+            data.setRenderStyle(RenderStyleRegistry.REGISTRY.get(Identifier.parse(this.renderStyleArray[selectedRenderStyle.get()])));
         }
 
         // Sprite data (if the render style is billboard)
@@ -503,7 +503,7 @@ public class ParticleEditorInspector extends SingleWindowInspector {
 
         if (spriteData == null) {
             if (ImGui.button("Create Sprite Data")) {
-                data.setSpriteData(new SpriteData(ResourceLocation.fromNamespaceAndPath("", ""), 1, 1, 1, 1, false));
+                data.setSpriteData(new SpriteData(Identifier.fromNamespaceAndPath("", ""), 1, 1, 1, 1, false));
             }
         } else {
             if (ImGui.button("Delete Sprite Data")) {
@@ -515,8 +515,8 @@ public class ParticleEditorInspector extends SingleWindowInspector {
             ImGui.sameLine();
             if (ImGui.inputText("sprite", value)) {
                 try {
-                    data.setSpriteData(new SpriteData(ResourceLocation.parse(value.get()), spriteData.frameCount(), spriteData.frameTime(), spriteData.frameWidth(), spriteData.frameHeight(), spriteData.stretchToLifetime()));
-                } catch (ResourceLocationException ignored) {
+                    data.setSpriteData(new SpriteData(Identifier.parse(value.get()), spriteData.frameCount(), spriteData.frameTime(), spriteData.frameWidth(), spriteData.frameHeight(), spriteData.stretchToLifetime()));
+                } catch (IdentifierException ignored) {
                 } // in the event of a non a-z0-9/._- character
             }
             int[] editFrameCount = new int[]{spriteData.frameCount()};
@@ -593,7 +593,7 @@ public class ParticleEditorInspector extends SingleWindowInspector {
 
         ImGui.combo("module", this.selectedModule, this.modulesArray);
         if (ImGui.button("Add Module")) {
-            ResourceLocation moduleKey = this.moduleKeys[this.selectedModule.get()];
+            Identifier moduleKey = this.moduleKeys[this.selectedModule.get()];
             ModuleType<? extends ParticleModuleData> moduleType = ParticleModuleTypeRegistry.REGISTRY.get(moduleKey);
             if (moduleType != null) {
                 Supplier<? extends ParticleModuleData> factory = moduleType.defaultValue();

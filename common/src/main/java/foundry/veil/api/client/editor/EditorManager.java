@@ -13,10 +13,10 @@ import imgui.ImGui;
 import imgui.flag.ImGuiCol;
 import imgui.type.ImBoolean;
 import it.unimi.dsi.fastutil.objects.Object2ObjectArrayMap;
-import net.minecraft.Util;
+import net.minecraft.util.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.PreparableReloadListener;
 import net.minecraft.server.packs.resources.ReloadableResourceManager;
 import net.minecraft.server.packs.resources.ResourceManager;
@@ -42,10 +42,10 @@ public class EditorManager implements VeilEditorEnvironment, PreparableReloadLis
      */
     @ApiStatus.ScheduledForRemoval(inVersion = "5.0.0")
     @Deprecated
-    public static final ResourceLocation DEFAULT_FONT = ResourceLocation.fromNamespaceAndPath("imguimc", "jetbrains_mono");
+    public static final Identifier DEFAULT_FONT = Identifier.fromNamespaceAndPath("imguimc", "jetbrains_mono");
 
     private final Map<Inspector, ImBoolean> editors;
-    private final Map<ResourceLocation, ResourceFileEditor<?>> resourceFileEditors;
+    private final Map<Identifier, ResourceFileEditor<?>> resourceFileEditors;
     private boolean enabled;
     private boolean registered;
 

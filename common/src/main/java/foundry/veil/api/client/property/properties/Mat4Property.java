@@ -1,6 +1,6 @@
 package foundry.veil.api.client.property.properties;
 
-import com.mojang.blaze3d.shaders.Uniform;
+import com.mojang.renderpearl.backend.opengl.Uniform;
 import foundry.veil.api.client.property.InvertibleProperty;
 import foundry.veil.api.client.registry.PropertyRegistry;
 import foundry.veil.api.flare.modifier.PropertyModifier;

@@ -1,15 +1,15 @@
 package foundry.veil.api.client.render.texture;
 
-import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.renderpearl.backend.opengl.GlStateManager;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
 import foundry.veil.mixin.pipeline.accessor.PipelineNativeImageAccessor;
-import net.minecraft.Util;
+import net.minecraft.util.Util;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.client.resources.metadata.texture.TextureMetadataSection;
 import net.minecraft.core.Direction;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import org.jetbrains.annotations.NotNull;
@@ -35,10 +35,10 @@ public class SimpleCubemapTexture extends CubemapTexture implements VeilPreloade
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    protected final ResourceLocation location;
+    protected final Identifier location;
     private CompletableFuture<TextureImage> imageFuture;
 
-    public SimpleCubemapTexture(ResourceLocation location) {
+    public SimpleCubemapTexture(Identifier location) {
         this.location = location;
         this.imageFuture = null;
     }
@@ -131,7 +131,7 @@ public class SimpleCubemapTexture extends CubemapTexture implements VeilPreloade
     }
 
     @Override
-    public void reset(@NotNull TextureManager textureManager, @NotNull ResourceManager resourceManager, @NotNull ResourceLocation location, @NotNull Executor gameExecutor) {
+    public void reset(@NotNull TextureManager textureManager, @NotNull ResourceManager resourceManager, @NotNull Identifier location, @NotNull Executor gameExecutor) {
         this.preload(resourceManager, Util.backgroundExecutor()).thenRunAsync(() -> textureManager.register(location, this), gameExecutor);
     }
 
@@ -165,7 +165,7 @@ public class SimpleCubemapTexture extends CubemapTexture implements VeilPreloade
             this.image = image;
         }
 
-        public static TextureImage load(ResourceManager resourceManager, ResourceLocation location) {
+        public static TextureImage load(ResourceManager resourceManager, Identifier location) {
             try {
                 Resource resource = resourceManager.getResourceOrThrow(location);
 

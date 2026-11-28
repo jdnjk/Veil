@@ -1,6 +1,6 @@
 package foundry.veil.impl.client.render.light;
 
-import com.mojang.blaze3d.shaders.Uniform;
+import com.mojang.renderpearl.backend.opengl.Uniform;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
 import foundry.veil.Veil;
@@ -13,9 +13,9 @@ import foundry.veil.api.client.render.light.renderer.LightRenderer;
 import foundry.veil.api.client.render.light.renderer.LightTypeRenderer;
 import foundry.veil.api.client.render.rendertype.VeilRenderType;
 import foundry.veil.api.client.render.vertex.VertexArray;
-import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.ApiStatus;
 import org.joml.Vector3f;
 import org.joml.Vector3fc;
@@ -28,7 +28,7 @@ import java.util.List;
 public class DirectionalLightRenderer implements DDALightRenderer<DirectionalLightData> {
 
     private static final Vector3f DIRECTION = new Vector3f();
-    private static final ResourceLocation RENDER_TYPE = Veil.veilPath("light/directional");
+    private static final Identifier RENDER_TYPE = Veil.veilPath("light/directional");
 
     private final List<LightHandle> lights;
     private final VertexArray vertexArray;
@@ -150,7 +150,7 @@ public class DirectionalLightRenderer implements DDALightRenderer<DirectionalLig
             return;
         }
 
-        ResourceLocation veilShaderId = VeilRenderType.getShards(renderType).veilShaderId();
+        Identifier veilShaderId = VeilRenderType.getShards(renderType).veilShaderId();
         if (veilShaderId != null) {
             DDALightRenderer.uploadVoxelGridUniforms(veilShaderId, voxelGridTexture, voxelGridOrigin);
         }

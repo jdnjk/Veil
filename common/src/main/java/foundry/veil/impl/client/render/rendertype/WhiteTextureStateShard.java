@@ -8,11 +8,11 @@ import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 
 public class WhiteTextureStateShard extends RenderStateShard.EmptyTextureStateShard {
 
-    private static final ResourceLocation TEXTURE = Veil.veilPath("special/white.png");
+    private static final Identifier TEXTURE = Veil.veilPath("special/white.png");
 
     public WhiteTextureStateShard() {
         super(() -> {

@@ -4,7 +4,7 @@ import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.platform.TextureUtil;
 import foundry.veil.api.resource.VeilResource;
 import foundry.veil.impl.resource.tree.VeilResourceFolder;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.PackType;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
@@ -24,7 +24,7 @@ public class VeilPackResources implements NativeResource {
         this.root = new VeilResourceFolder(name);
     }
 
-    public void add(@Nullable PackType packType, ResourceLocation loc, VeilResource<?> resource) {
+    public void add(@Nullable PackType packType, Identifier loc, VeilResource<?> resource) {
         if (packType != null) {
             this.root.addResource(packType.getDirectory() + "/" + loc.getNamespace() + "/" + loc.getPath(), resource);
         } else {

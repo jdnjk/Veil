@@ -2,7 +2,7 @@ package foundry.veil.impl.client.render.dynamicbuffer;
 
 import com.google.common.base.Stopwatch;
 import com.mojang.blaze3d.preprocessor.GlslPreprocessor;
-import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.renderpearl.api.vertex.VertexFormat;
 import foundry.veil.Veil;
 import foundry.veil.api.client.render.VeilRenderSystem;
 import foundry.veil.ext.ShaderInstanceExtension;
@@ -12,7 +12,7 @@ import foundry.veil.impl.client.render.shader.program.ShaderProgramImpl;
 import net.minecraft.FileUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.ResourceManager;
 import org.apache.commons.io.IOUtils;
 import org.jetbrains.annotations.ApiStatus;
@@ -43,23 +43,23 @@ public class VanillaShaderCompiler {
 
     private void compileShader(ShaderInstance shader, int activeBuffers, GLCapabilities glCapabilities) {
         ShaderInstanceExtension extension = (ShaderInstanceExtension) shader;
-        Collection<ResourceLocation> shaderSources = extension.veil$getShaderSources();
+        Collection<Identifier> shaderSources = extension.veil$getShaderSources();
         VertexFormat vertexFormat = shader.getVertexFormat();
         Map<String, Object> customProgramData = new HashMap<>();
         ResourceManager resourceManager = Minecraft.getInstance().getResourceManager();
 
         VanillaShaderProcessor.setup(resourceManager);
-        for (ResourceLocation path : shaderSources) {
+        for (Identifier path : shaderSources) {
             try (Reader reader = resourceManager.openAsReader(path)) {
                 String source = IOUtils.toString(reader);
                 GlslPreprocessor preprocessor = new GlslPreprocessor() {
-                    private final Set<ResourceLocation> importedPaths = new HashSet<>();
+                    private final Set<Identifier> importedPaths = new HashSet<>();
 
                     @Override
                     public String applyImport(boolean useFullPath, @NotNull String directory) {
-                        ResourceLocation loc = ResourceLocation.parse(directory);
+                        Identifier loc = Identifier.parse(directory);
                         String normalised = FileUtil.normalizeResourcePath((useFullPath ? path : "shaders/include/") + loc.getPath());
-                        ResourceLocation resourcelocation = ResourceLocation.fromNamespaceAndPath(loc.getNamespace(), normalised);
+                        Identifier resourcelocation = Identifier.fromNamespaceAndPath(loc.getNamespace(), normalised);
 
                         if (!this.importedPaths.add(resourcelocation)) {
                             return null;

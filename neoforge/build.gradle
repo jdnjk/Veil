@@ -10,10 +10,6 @@ neoForge {
     if (at.exists()) {
         accessTransformers.from(at.absolutePath)
     }
-    parchment {
-        minecraftVersion = parchment_minecraft
-        mappingsVersion = parchment_version
-    }
     runs {
         configureEach {
             systemProperty('neoforge.enabledGameTestNamespaces', mod_id)
@@ -29,9 +25,9 @@ neoForge {
             client()
             gameDirectory = file('runs/client')
         }
-        data {
-            data()
-        }
+        /*data {
+            clientData()
+        }*/
         server {
             server()
             gameDirectory = file('runs/server')
@@ -53,18 +49,18 @@ repositories {
 }
 
 dependencies {
-    jarJar(api(additionalRuntimeClasspath("gg.moonflower:molang-compiler:$molang_compiler_version")))
-    jarJar(api(additionalRuntimeClasspath("io.github.ocelot:glsl-processor:${glsl_processor_version}")))
+    jarJar(api("gg.moonflower:molang-compiler:$molang_compiler_version"))
+    jarJar(api("io.github.ocelot:glsl-processor:${glsl_processor_version}"))
 
-    compileOnly "foundry.imguimc:imguimc-neoforge-${minecraft_version}:$imguimc_version"
+    compileOnly "foundry.imguimc:imguimc-neoforge-${imguimc_minecraft_version}:$imguimc_version"
 
     compileOnly "net.caffeinemc:sodium-neoforge-mod:${sodium_version}"
-    compileOnly "maven.modrinth:iris:1.8.8+1.21.1-neoforge"
+    compileOnly "maven.modrinth:iris:${iris_version}-neoforge"
 //    compileOnly "maven.modrinth:tacz-1.21.1:1.1.7-hotfix-r3"
 //    runtimeOnly "net.caffeinemc:sodium-neoforge:${sodium_version}"
 //    runtimeOnly "maven.modrinth:iris:1.8.8+1.21.1-neoforge"
 //    runtimeOnly "maven.modrinth:tacz-1.21.1:1.1.7-hotfix-r3"
 
     // Allows sodium compat to compile properly
-    compileOnly "org.sinytra.forgified-fabric-api:forgified-fabric-api:0.104.0+2.0.19+1.21.1"
+//    compileOnly "org.sinytra.forgified-fabric-api:forgified-fabric-api:0.104.0+2.0.19+1.21.1"
 }

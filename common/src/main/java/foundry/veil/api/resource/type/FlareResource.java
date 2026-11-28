@@ -7,7 +7,7 @@ import foundry.veil.impl.flare.FlareManager;
 import foundry.veil.impl.resource.action.TemplateInspectAction;
 import foundry.veil.impl.resource.action.TextEditAction;
 import imgui.extension.texteditor.TextEditorLanguage;
-import net.minecraft.Util;
+import net.minecraft.util.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.profiling.InactiveProfiler;
 

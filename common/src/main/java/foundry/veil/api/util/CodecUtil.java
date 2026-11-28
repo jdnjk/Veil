@@ -8,7 +8,7 @@ import foundry.veil.Veil;
 import io.github.ocelot.glslprocessor.api.grammar.GlslTypeSpecifier;
 import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.ExtraCodecs;
 import org.joml.*;
 
@@ -157,8 +157,8 @@ public class CodecUtil {
     public static <T> Codec<T> registryOrLegacyCodec(Registry<T> registry) {
         Codec<T> legacyCodec = Codec.STRING
                 .comapFlatMap(
-                        name -> ResourceLocation.read(Veil.MODID + ":" + name.toLowerCase(Locale.ROOT)),
-                        ResourceLocation::toString)
+                        name -> Identifier.read(Veil.MODID + ":" + name.toLowerCase(Locale.ROOT)),
+                        Identifier::toString)
                 .flatXmap(
                         loc -> Optional.ofNullable(registry.get(loc))
                                 .map(DataResult::success)

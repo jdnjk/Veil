@@ -35,5 +35,5 @@ plugins {
 
 rootProject.name = 'Veil'
 include("common")
-include("fabric")
+//include("fabric")
 include("neoforge")

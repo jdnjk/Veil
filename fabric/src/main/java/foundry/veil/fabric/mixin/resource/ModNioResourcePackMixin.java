@@ -7,7 +7,7 @@ import net.fabricmc.fabric.impl.resource.loader.ModNioResourcePack;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.ModContainer;
 import net.fabricmc.loader.api.metadata.ModMetadata;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.PackResources;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.resources.IoSupplier;
@@ -59,7 +59,7 @@ public abstract class ModNioResourcePackMixin implements ModResourcePack, PackRe
                             @Override
                             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
                                 String filename = nsPath.relativize(file).toString().replace(separator, "/");
-                                ResourceLocation name = ResourceLocation.tryBuild(namespace, filename);
+                                Identifier name = Identifier.tryBuild(namespace, filename);
 
                                 if (name != null) {
                                     consumer.accept(type, name, nsPath, file, PackResourcesExtension.findDevPath(basePath, file));

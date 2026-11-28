@@ -8,18 +8,18 @@ import gg.moonflower.molangcompiler.api.MolangExpression;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.texture.AbstractTexture;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 
 import java.util.List;
 import java.util.Optional;
 
 public class Sampler2DProperty extends Property<AbstractTexture> {
 
-    private final ResourceLocation source;
+    private final Identifier source;
 
-    public static final MapCodec<Sampler2DProperty> CODEC = ResourceLocation.CODEC.fieldOf("value").xmap(Sampler2DProperty::new, property -> property.source);
+    public static final MapCodec<Sampler2DProperty> CODEC = Identifier.CODEC.fieldOf("value").xmap(Sampler2DProperty::new, property -> property.source);
 
-    public Sampler2DProperty(ResourceLocation value) {
+    public Sampler2DProperty(Identifier value) {
         super(PropertyRegistry.SAMPLER2D.get(), null);
         this.source = value;
     }

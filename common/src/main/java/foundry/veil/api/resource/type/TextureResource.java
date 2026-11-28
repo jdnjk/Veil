@@ -17,7 +17,7 @@ import foundry.veil.mixin.resource.accessor.ResourceTextureAtlasAccessor;
 import imgui.ImGui;
 import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiStyleVar;
-import net.minecraft.Util;
+import net.minecraft.util.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.SpriteLoader;
@@ -26,7 +26,7 @@ import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.client.renderer.texture.atlas.SpriteSource;
 import net.minecraft.client.resources.model.AtlasSet;
 import net.minecraft.client.resources.model.ModelManager;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.util.profiling.InactiveProfiler;
 import org.jetbrains.annotations.ApiStatus;
@@ -84,7 +84,7 @@ public record TextureResource(VeilResourceInfo resourceInfo) implements VeilReso
     @SuppressWarnings({"ConstantValue", "DataFlowIssue"})
     @Override
     public void hotReload(VeilResourceManager resourceManager) throws IOException {
-        ResourceLocation location = this.resourceInfo.location();
+        Identifier location = this.resourceInfo.location();
         ResourceManager resources = resourceManager.resources(this.resourceInfo);
         Minecraft client = Minecraft.getInstance();
         TextureManager textureManager = client.getTextureManager();
@@ -95,11 +95,11 @@ public record TextureResource(VeilResourceInfo resourceInfo) implements VeilReso
 
         ModelManager modelManager = client.getModelManager();
         AtlasSet atlases = ((ResourceModelManagerAccessor) modelManager).getAtlases();
-        ResourceLocation id = SpriteSource.TEXTURE_ID_CONVERTER.fileToId(location);
+        Identifier id = SpriteSource.TEXTURE_ID_CONVERTER.fileToId(location);
 
         boolean reloadRequired = ((TextureAtlasExtension) client.getGuiSprites()).veil$hasTexture(id);
         if (!reloadRequired) {
-            for (Map.Entry<ResourceLocation, AtlasSet.AtlasEntry> entry : ((ResourceAtlasSetAccessor) atlases).getAtlases().entrySet()) {
+            for (Map.Entry<Identifier, AtlasSet.AtlasEntry> entry : ((ResourceAtlasSetAccessor) atlases).getAtlases().entrySet()) {
                 if (((TextureAtlasExtension) entry.getValue().atlas()).veil$hasTexture(id)) {
                     reloadRequired = true;
                     break;
@@ -123,7 +123,7 @@ public record TextureResource(VeilResourceInfo resourceInfo) implements VeilReso
                     client
             ).thenRunAsync(VeilRenderSystem::rebuildChunks, VeilRenderSystem.renderThreadExecutor());
         } else {
-            for (Map.Entry<ResourceLocation, AtlasSet.AtlasEntry> entry : ((ResourceAtlasSetAccessor) atlases).getAtlases().entrySet()) {
+            for (Map.Entry<Identifier, AtlasSet.AtlasEntry> entry : ((ResourceAtlasSetAccessor) atlases).getAtlases().entrySet()) {
                 TextureAtlas atlas = entry.getValue().atlas();
                 if (((TextureAtlasExtension) atlas).veil$hasTexture(id)) {
                     int mipLevel = ((ResourceTextureAtlasAccessor) atlas).getMipLevel();

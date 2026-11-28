@@ -1,7 +1,7 @@
 package foundry.veil.api.client.render.vertex;
 
-import com.mojang.blaze3d.vertex.VertexFormat;
-import com.mojang.blaze3d.vertex.VertexFormatElement;
+import com.mojang.renderpearl.api.vertex.VertexFormat;
+import com.mojang.renderpearl.api.vertex.VertexFormatElement;
 import foundry.veil.api.client.render.VeilRenderSystem;
 import org.jetbrains.annotations.ApiStatus;
 

@@ -8,10 +8,10 @@ import foundry.veil.api.resource.VeilResourceManager;
 import foundry.veil.impl.resource.action.ModelInspectAction;
 import foundry.veil.impl.resource.action.TextEditAction;
 import imgui.extension.texteditor.TextEditorLanguage;
-import net.minecraft.Util;
+import net.minecraft.util.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.model.ModelManager;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.util.profiling.ProfilerFiller;
 import org.jetbrains.annotations.ApiStatus;
@@ -36,7 +36,7 @@ public record BlockModelResource(VeilResourceInfo resourceInfo) implements VeilT
 
     @Override
     public void hotReload(VeilResourceManager resourceManager) throws IOException {
-        ResourceLocation location = this.resourceInfo.location();
+        Identifier location = this.resourceInfo.location();
         ResourceManager resources = resourceManager.resources(this.resourceInfo);
         Minecraft client = Minecraft.getInstance();
         ModelManager modelManager = client.getModelManager();

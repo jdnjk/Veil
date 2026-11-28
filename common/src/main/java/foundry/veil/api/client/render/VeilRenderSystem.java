@@ -1,7 +1,7 @@
 package foundry.veil.api.client.render;
 
 import com.google.common.base.Suppliers;
-import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.renderpearl.backend.opengl.GlStateManager;
 import com.mojang.blaze3d.platform.Window;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferUploader;
@@ -46,14 +46,14 @@ import foundry.veil.impl.client.render.profiler.VeilRenderProfilerImpl;
 import foundry.veil.impl.client.render.shader.program.ShaderProgramImpl;
 import foundry.veil.mixin.pipeline.accessor.PipelineBufferSourceAccessor;
 import foundry.veil.platform.VeilEventPlatform;
-import net.minecraft.Util;
+import net.minecraft.util.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderStateShard;
-import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.texture.AbstractTexture;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.ReloadableResourceManager;
 import net.minecraft.util.profiling.ProfilerFiller;
 import org.jetbrains.annotations.ApiStatus;
@@ -97,7 +97,7 @@ public final class VeilRenderSystem {
             task.run();
         }
     };
-    private static final Set<ResourceLocation> ERRORED_SHADERS = new HashSet<>();
+    private static final Set<Identifier> ERRORED_SHADERS = new HashSet<>();
     private static final VeilShaderBlockState UNIFORM_BLOCK_STATE = new VeilShaderBlockState();
     private static final VeilShaderBufferCache SHADER_BUFFER_CACHE = new VeilShaderBufferCache();
 
@@ -261,7 +261,7 @@ public final class VeilRenderSystem {
 
     private static VeilRenderer renderer;
     private static GpuVendor gpuVendor;
-    private static ResourceLocation shaderLocation;
+    private static Identifier shaderLocation;
     private static int screenQuadVao;
     private static IntBuffer emptySamplers;
 
@@ -392,7 +392,7 @@ public final class VeilRenderSystem {
      * @param <T>     The texture type to register
      * @return A future for when the texture has loaded
      */
-    public static <T extends AbstractTexture & VeilPreloadedTexture> CompletableFuture<?> registerPreloadedTexture(ResourceLocation path, T texture) {
+    public static <T extends AbstractTexture & VeilPreloadedTexture> CompletableFuture<?> registerPreloadedTexture(Identifier path, T texture) {
         return registerPreloadedTexture(path, texture, Util.backgroundExecutor());
     }
 
@@ -405,7 +405,7 @@ public final class VeilRenderSystem {
      * @param <T>      The texture type to register
      * @return A future for when the texture has loaded
      */
-    public static <T extends AbstractTexture & VeilPreloadedTexture> CompletableFuture<?> registerPreloadedTexture(ResourceLocation path, T texture, Executor executor) {
+    public static <T extends AbstractTexture & VeilPreloadedTexture> CompletableFuture<?> registerPreloadedTexture(Identifier path, T texture, Executor executor) {
         return ((TextureManagerExtension) Minecraft.getInstance().getTextureManager()).veil$registerPreloadedTexture(path, texture, executor);
     }
 
@@ -424,14 +424,14 @@ public final class VeilRenderSystem {
      * @param shader The name of the shader to use
      * @return The Veil shader instance applied or <code>null</code> if there was an error
      */
-    public static @Nullable ShaderProgram setShader(ResourceLocation shader) {
+    public static @Nullable ShaderProgram setShader(Identifier shader) {
         ShaderManager shaderManager = renderer.getShaderManager();
         shaderLocation = shader;
         return setShader(() -> shaderManager.getShader(shader));
     }
 
     /**
-     * Sets the shader instance to a specific instance of a shader. {@link #setShader(ResourceLocation)} should be used in most cases.
+     * Sets the shader instance to a specific instance of a shader. {@link #setShader(Identifier)} should be used in most cases.
      *
      * @param shader The shader instance to use
      * @return The Veil shader instance applied or <code>null</code> if there was an error
@@ -442,7 +442,7 @@ public final class VeilRenderSystem {
     }
 
     /**
-     * Sets the shader instance to a specific instance reference of a shader. {@link #setShader(ResourceLocation)} should be used in most cases.
+     * Sets the shader instance to a specific instance reference of a shader. {@link #setShader(Identifier)} should be used in most cases.
      *
      * @param shader The reference to the shader to use
      * @return The Veil shader instance applied or <code>null</code> if there was an error
@@ -1317,7 +1317,7 @@ public final class VeilRenderSystem {
         return rendered;
     }
 
-    private static @Nullable AdvancedFbo matchDepthFormat(FramebufferManager framebufferManager, ResourceLocation name, @Nullable FramebufferAttachmentDefinition.Format format) {
+    private static @Nullable AdvancedFbo matchDepthFormat(FramebufferManager framebufferManager, Identifier name, @Nullable FramebufferAttachmentDefinition.Format format) {
         AdvancedFbo fbo = framebufferManager.getFramebuffer(name);
         if (format == null || fbo == null || !fbo.hasDepthAttachment() || fbo.getDepthAttachment().getFormat() == format.getInternalFormat()) {
             return fbo;

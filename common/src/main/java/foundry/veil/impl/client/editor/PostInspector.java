@@ -10,7 +10,7 @@ import imgui.ImGui;
 import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiDragDropFlags;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.ApiStatus;
 
 import java.util.HashSet;
@@ -26,13 +26,13 @@ public class PostInspector extends SingleWindowInspector {
     private static final Component INACTIVE = Component.translatable("inspector.veil.post.inactive");
     private static final Component ACTIVE = Component.translatable("inspector.veil.post.active");
 
-    private final Set<ResourceLocation> removedPipelines;
+    private final Set<Identifier> removedPipelines;
 
     public PostInspector() {
         this.removedPipelines = new HashSet<>(1);
     }
 
-    public static boolean isInternal(ResourceLocation id) {
+    public static boolean isInternal(Identifier id) {
         return Veil.MODID.equals(id.getNamespace()) && id.getPath().startsWith("core/");
     }
 
@@ -53,7 +53,7 @@ public class PostInspector extends SingleWindowInspector {
         ImGui.beginGroup();
         ImGuiMC.component(INACTIVE);
         if (ImGui.beginListBox("##available_pipelines", availableWidth / 2, 0)) {
-            for (ResourceLocation entry : postProcessingManager.getPipelines()) {
+            for (Identifier entry : postProcessingManager.getPipelines()) {
                 if (postProcessingManager.isActive(entry) || isInternal(entry)) {
                     continue;
                 }
@@ -72,7 +72,7 @@ public class PostInspector extends SingleWindowInspector {
         }
 
         if (ImGui.beginDragDropTarget()) {
-            ResourceLocation payload = ImGui.acceptDragDropPayload("ACTIVE_POST_PIPELINE");
+            Identifier payload = ImGui.acceptDragDropPayload("ACTIVE_POST_PIPELINE");
             if (payload != null) {
                 this.removedPipelines.add(payload);
             }
@@ -90,7 +90,7 @@ public class PostInspector extends SingleWindowInspector {
 
         if (ImGui.beginListBox("##shaders", availableWidth / 2, 0)) {
             List<PostProcessingManager.ProfileEntry> pipelines = postProcessingManager.getActivePipelines();
-            ResourceLocation[] names = new ResourceLocation[pipelines.size()];
+            Identifier[] names = new Identifier[pipelines.size()];
 
             int i = 0;
             ListIterator<PostProcessingManager.ProfileEntry> iterator = pipelines.listIterator(pipelines.size());
@@ -99,7 +99,7 @@ public class PostInspector extends SingleWindowInspector {
             }
 
             for (int j = 0; j < names.length; j++) {
-                ResourceLocation id = names[j];
+                Identifier id = names[j];
 
                 ImGui.pushID(id.toString());
                 VeilImGuiUtil.resourceLocation(id);
@@ -111,7 +111,7 @@ public class PostInspector extends SingleWindowInspector {
                 }
 
                 if (ImGui.beginDragDropTarget()) {
-                    ResourceLocation payload = ImGui.acceptDragDropPayload("ACTIVE_POST_PIPELINE");
+                    Identifier payload = ImGui.acceptDragDropPayload("ACTIVE_POST_PIPELINE");
                     if (payload != null) {
                         int oldIndex;
                         for (oldIndex = 0; oldIndex < names.length; oldIndex++) {
@@ -141,7 +141,7 @@ public class PostInspector extends SingleWindowInspector {
         }
 
         if (ImGui.beginDragDropTarget()) {
-            ResourceLocation payload = ImGui.acceptDragDropPayload("INACTIVE_POST_PIPELINE");
+            Identifier payload = ImGui.acceptDragDropPayload("INACTIVE_POST_PIPELINE");
             if (payload != null) {
                 postProcessingManager.add(1000, payload);
             }
@@ -150,7 +150,7 @@ public class PostInspector extends SingleWindowInspector {
         }
         ImGui.endGroup();
 
-        for (ResourceLocation id : this.removedPipelines) {
+        for (Identifier id : this.removedPipelines) {
             postProcessingManager.remove(id);
         }
     }

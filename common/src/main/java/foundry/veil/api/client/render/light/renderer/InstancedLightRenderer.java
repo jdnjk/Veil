@@ -15,7 +15,7 @@ import foundry.veil.api.client.render.vertex.VertexArrayBuilder;
 import foundry.veil.impl.client.editor.LightInspector;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderType;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4fStack;
 import org.lwjgl.system.MemoryStack;

@@ -4,7 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.MeshData;
-import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.renderpearl.api.vertex.VertexFormat;
 import foundry.veil.Veil;
 import foundry.veil.api.client.render.light.data.SpotLightData;
 import foundry.veil.api.client.render.light.renderer.DDALightRenderer;
@@ -14,8 +14,8 @@ import foundry.veil.api.client.render.light.renderer.LightTypeRenderer;
 import foundry.veil.api.client.render.rendertype.VeilRenderType;
 import foundry.veil.api.client.render.vertex.VertexArray;
 import foundry.veil.api.client.render.vertex.VertexArrayBuilder;
-import net.minecraft.client.renderer.RenderType;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3fc;
@@ -25,8 +25,8 @@ import java.util.List;
 @ApiStatus.Internal
 public class SpotLightRenderer extends InstancedLightRenderer<SpotLightData> implements DDALightRenderer<SpotLightData> {
 
-    private static final ResourceLocation RENDER_TYPE = Veil.veilPath("light/spot");
-    private static final ResourceLocation INSCATTERING_RENDER_TYPE = Veil.veilPath("light/inscattering/spot");
+    private static final Identifier RENDER_TYPE = Veil.veilPath("light/spot");
+    private static final Identifier INSCATTERING_RENDER_TYPE = Veil.veilPath("light/inscattering/spot");
 
     public SpotLightRenderer() {
         super(Float.BYTES * 23 + 4);
@@ -68,7 +68,7 @@ public class SpotLightRenderer extends InstancedLightRenderer<SpotLightData> imp
             return;
         }
 
-        ResourceLocation veilShaderId = VeilRenderType.getShards(renderType).veilShaderId();
+        Identifier veilShaderId = VeilRenderType.getShards(renderType).veilShaderId();
         if (veilShaderId != null) {
             DDALightRenderer.uploadVoxelGridUniforms(veilShaderId, voxelGridTexture, voxelGridOrigin);
         }

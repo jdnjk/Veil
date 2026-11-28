@@ -4,7 +4,7 @@ import foundry.veil.Veil;
 import foundry.veil.impl.client.render.shader.injection.util.ShaderInjection;
 import foundry.veil.impl.client.render.shader.injection.util.ShaderInjectionDefinition;
 import io.github.ocelot.glslprocessor.api.node.GlslTree;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.SimplePreparableReloadListener;
 import net.minecraft.util.profiling.ProfilerFiller;
@@ -25,14 +25,14 @@ public class ShaderInjectionManager extends SimplePreparableReloadListener<Shade
 
     private static final Pattern SHADER_EXTENSION = Pattern.compile("\\.(fsh|vsh|tcsh|tesh|gsh|comp)$");
 
-    private Map<ResourceLocation, List<ShaderInjection>> shaders = Collections.emptyMap();
-    private Map<ShaderInjection, ResourceLocation> names = Collections.emptyMap();
-    private Map<ResourceLocation, ResourceLocation> replacements = Collections.emptyMap();
+    private Map<Identifier, List<ShaderInjection>> shaders = Collections.emptyMap();
+    private Map<ShaderInjection, Identifier> names = Collections.emptyMap();
+    private Map<Identifier, Identifier> replacements = Collections.emptyMap();
 
     /**
      * Applies all registered shader modifications to the specified GLSL tree.
      */
-    public void applyModifiers(ResourceLocation shaderId, GlslTree tree, boolean applyVersion) {
+    public void applyModifiers(Identifier shaderId, GlslTree tree, boolean applyVersion) {
         Collection<ShaderInjection> modifiers = this.getModifiers(shaderId);
         if (modifiers.isEmpty()) return;
         try {
@@ -47,7 +47,7 @@ public class ShaderInjectionManager extends SimplePreparableReloadListener<Shade
     /**
      * Fetches all registered modifications for the specified shader.
      */
-    public List<ShaderInjection> getModifiers(ResourceLocation shaderId) {
+    public List<ShaderInjection> getModifiers(Identifier shaderId) {
         return this.shaders.getOrDefault(shaderId, Collections.emptyList());
     }
 
@@ -55,7 +55,7 @@ public class ShaderInjectionManager extends SimplePreparableReloadListener<Shade
      * Returns the resource ID under which the given modification was registered, or null.
      */
     @Nullable
-    public ResourceLocation getModifierId(ShaderInjection modification) {
+    public Identifier getModifierId(ShaderInjection modification) {
         return this.names.get(modification);
     }
 
@@ -63,8 +63,8 @@ public class ShaderInjectionManager extends SimplePreparableReloadListener<Shade
      * Returns the replacement shader ID for the target, or null if none.
      */
     @Nullable
-    public ResourceLocation getReplacement(ResourceLocation target) {
-        ResourceLocation stripped = stripShaderExtension(target);
+    public Identifier getReplacement(Identifier target) {
+        Identifier stripped = stripShaderExtension(target);
         return this.replacements.get(stripped != null ? stripped : target);
     }
 
@@ -72,10 +72,10 @@ public class ShaderInjectionManager extends SimplePreparableReloadListener<Shade
      * Strips the shader extension (.fsh, .vsh, etc.) from a path, or null if none.
      */
     @Nullable
-    private static ResourceLocation stripShaderExtension(ResourceLocation location) {
+    private static Identifier stripShaderExtension(Identifier location) {
         String path = location.getPath();
         String stripped = SHADER_EXTENSION.matcher(path).replaceFirst("");
-        return !stripped.equals(path) ? ResourceLocation.fromNamespaceAndPath(location.getNamespace(), stripped) : null;
+        return !stripped.equals(path) ? Identifier.fromNamespaceAndPath(location.getNamespace(), stripped) : null;
     }
 
     /**
@@ -83,20 +83,20 @@ public class ShaderInjectionManager extends SimplePreparableReloadListener<Shade
      */
     @Override
     protected @NotNull Preparations prepare(@NotNull ResourceManager resourceManager, @NotNull ProfilerFiller profilerFiller) {
-        Map<ResourceLocation, List<ShaderInjection>> modifiers = new HashMap<>();
-        Map<ShaderInjection, ResourceLocation> names = new HashMap<>();
-        Map<ResourceLocation, ResourceLocation> replacements = new HashMap<>();
+        Map<Identifier, List<ShaderInjection>> modifiers = new HashMap<>();
+        Map<ShaderInjection, Identifier> names = new HashMap<>();
+        Map<Identifier, Identifier> replacements = new HashMap<>();
 
         ShaderInjectionLoader.LoadedPatches loaded = ShaderInjectionLoader.load(resourceManager);
-        for (Map.Entry<ResourceLocation, List<ShaderInjectionLoader.LoadedPatch>> entry : loaded.byTarget().entrySet()) {
-            ResourceLocation target = entry.getKey();
+        for (Map.Entry<Identifier, List<ShaderInjectionLoader.LoadedPatch>> entry : loaded.byTarget().entrySet()) {
+            Identifier target = entry.getKey();
             List<ShaderInjectionLoader.LoadedPatch> patches = entry.getValue();
 
             List<ShaderInjection> mods = modifiers.computeIfAbsent(target, k -> new LinkedList<>());
             for (ShaderInjectionLoader.LoadedPatch patch : patches) {
                 ShaderInjectionDefinition definition = patch.definition();
                 if (definition.replace() != null) {
-                    ResourceLocation replaceTarget = stripShaderExtension(target);
+                    Identifier replaceTarget = stripShaderExtension(target);
                     if (replaceTarget == null) {
                         replaceTarget = target;
                     }
@@ -141,8 +141,8 @@ public class ShaderInjectionManager extends SimplePreparableReloadListener<Shade
     }
 
     @ApiStatus.Internal
-    public record Preparations(Map<ResourceLocation, List<ShaderInjection>> shaders,
-                               Map<ShaderInjection, ResourceLocation> names,
-                               Map<ResourceLocation, ResourceLocation> replacements) {
+    public record Preparations(Map<Identifier, List<ShaderInjection>> shaders,
+                               Map<ShaderInjection, Identifier> names,
+                               Map<Identifier, Identifier> replacements) {
     }
 }

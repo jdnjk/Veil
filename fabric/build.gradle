@@ -1,5 +1,5 @@
 plugins {
-    id 'net.fabricmc.fabric-loom-remap'
+    id 'net.fabricmc.fabric-loom'
     id 'multiloader-loader'
 }
 
@@ -26,22 +26,14 @@ loom {
 
 dependencies {
     minecraft "com.mojang:minecraft:${minecraft_version}"
-    mappings loom.officialMojangMappings()
 
-    modImplementation "net.fabricmc:fabric-loader:${fabric_loader_version}"
-//    modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
-    modImplementation fabricApi.module("fabric-registry-sync-v0", project.fabric_version)
-    modImplementation fabricApi.module("fabric-lifecycle-events-v1", project.fabric_version)
-    modImplementation fabricApi.module("fabric-resource-loader-v0", project.fabric_version)
-    modImplementation fabricApi.module("fabric-networking-api-v1", project.fabric_version)
-    modImplementation fabricApi.module("fabric-command-api-v2", project.fabric_version)
-    modImplementation fabricApi.module("fabric-key-binding-api-v1", project.fabric_version)
-    modImplementation fabricApi.module("fabric-rendering-v1", project.fabric_version)
-    modImplementation fabricApi.module("fabric-renderer-api-v1", project.fabric_version)
+    implementation "net.fabricmc:fabric-loader:${fabric_loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
     implementation 'org.jetbrains:annotations:24.0.1'
+    implementation 'io.github.llamalad7:mixinextras-fabric:0.5.4'
 
-    modCompileOnly "net.caffeinemc:sodium-fabric:${sodium_version}"
-    modCompileOnly "maven.modrinth:iris:${iris_version}-fabric"
+    compileOnly "net.caffeinemc:sodium-fabric:${sodium_version}"
+    compileOnly "maven.modrinth:iris:${iris_version}-fabric"
 //    modCompileOnly "maven.modrinth:replaymod:1.21-2.6.20"
 //    modCompileOnly "maven.modrinth:flashback:0.32.0"
 //    modCompileOnly "maven.modrinth:cameratweaks:1.7.0-1.21.1"
@@ -60,5 +52,39 @@ dependencies {
     include(api("gg.moonflower:molang-compiler:${molang_compiler_version}"))
     include(api("io.github.ocelot:glsl-processor:${glsl_processor_version}"))
 
-    modCompileOnly "foundry.imguimc:imguimc-fabric-${imguimc_minecraft_version}:$imguimc_version"
+    compileOnly "foundry.imguimc:imguimc-fabric-${imguimc_minecraft_version}:$imguimc_version"
+}
+
+// 26.3 renders and dispatches stages in Veil Common through RenderPearl. Do not
+// compile legacy OpenGL buffer hooks and old optional mod APIs against it.
+sourceSets.main.java {
+    def fabric = 'foundry/veil/fabric/'
+    exclude fabric + 'FabricRenderTypeStageHandler.java',
+            fabric + 'util/FabricReloadListener.java',
+            fabric + 'compat/flashback/**',
+            fabric + 'compat/sodium/VeilChunkVertex.java',
+            fabric + 'compat/sodium/VeilNormalUniform.java',
+            fabric + 'ext/**',
+            fabric + 'mixinhelper/**',
+            fabric + 'mixin/client/RenderBuffersMixin.java',
+            fabric + 'mixin/client/RenderTypeMixin.java',
+            fabric + 'mixin/client/debug/**',
+            fabric + 'mixin/client/dynamicbuffer/**',
+            fabric + 'mixin/client/perspective/sodium/**',
+            fabric + 'mixin/client/perspective/vanilla/**',
+            fabric + 'mixin/client/stage/**',
+            fabric + 'mixin/compat/cameratweaks/**',
+            fabric + 'mixin/compat/flashback/**',
+            fabric + 'mixin/compat/imguimc/**',
+            fabric + 'mixin/compat/iris/GLFramebufferMixin.java',
+            fabric + 'mixin/compat/iris/IrisRenderingPipelineMixin.java',
+            fabric + 'mixin/compat/iris/ShaderWrapperMixin.java',
+            fabric + 'mixin/compat/replaymod/**'
+    exclude { file ->
+        file.path.startsWith(fabric + 'mixin/compat/sodium/') && file.name != 'ShaderChunkRendererMixin.java'
+    }
+}
+
+tasks.named('processResources') {
+    exclude 'META-INF/services/foundry.veil.api.compat.FlashbackCompat'
 }

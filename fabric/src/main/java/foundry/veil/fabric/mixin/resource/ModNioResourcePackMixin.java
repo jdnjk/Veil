@@ -2,8 +2,8 @@ package foundry.veil.fabric.mixin.resource;
 
 import foundry.veil.Veil;
 import foundry.veil.ext.PackResourcesExtension;
-import net.fabricmc.fabric.api.resource.ModResourcePack;
-import net.fabricmc.fabric.impl.resource.loader.ModNioResourcePack;
+import net.fabricmc.fabric.api.resource.v1.pack.ModPackResources;
+import net.fabricmc.fabric.impl.resource.pack.ModNioPackResources;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.ModContainer;
 import net.fabricmc.loader.api.metadata.ModMetadata;
@@ -25,8 +25,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
-@Mixin(value = ModNioResourcePack.class, remap = false)
-public abstract class ModNioResourcePackMixin implements ModResourcePack, PackResourcesExtension {
+@Mixin(value = ModNioPackResources.class, remap = false)
+public abstract class ModNioResourcePackMixin implements ModPackResources, PackResourcesExtension {
 
     @Shadow
     @Final

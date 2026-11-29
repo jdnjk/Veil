@@ -1,28 +1,38 @@
 package foundry.veil.fabric.compat.iris;
 
+import foundry.veil.Veil;
 import foundry.veil.api.compat.IrisCompat;
 import foundry.veil.ext.iris.IrisRenderTargetExtension;
 import foundry.veil.fabric.mixin.compat.iris.IrisRenderingPipelineAccessor;
+import it.unimi.dsi.fastutil.objects.Object2IntArrayMap;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectArrayMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.pipeline.WorldRenderingPipeline;
 import net.irisshaders.iris.targets.RenderTargets;
-import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.resources.Identifier;
 
-import java.util.Collections;
+import java.io.IOException;
+import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 public class VeilFabricIrisCompat implements IrisCompat {
 
     @Override
-    public Set<ShaderInstance> getLoadedShaders() {
+    public Object2IntMap<Identifier> getLoadedShaders() {
         WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
-        if (pipeline instanceof IrisRenderingPipelineAccessor accessor) {
-            return accessor.getLoadedShaders();
+        if (!(pipeline instanceof IrisRenderingPipelineAccessor accessor)) {
+            return Object2IntMaps.emptyMap();
         }
-        return Collections.emptySet();
+        var programs = accessor.getLoadedShaders();
+        var shaders = new Object2IntArrayMap<Identifier>(programs.size());
+        for (var program : programs) {
+            String name = program.getDebugLabel().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_./-]", "_");
+            shaders.put(Identifier.fromNamespaceAndPath("iris", name + "/" + program.getProgramId()), program.getProgramId());
+        }
+        return shaders;
     }
 
     @Override
@@ -49,7 +59,11 @@ public class VeilFabricIrisCompat implements IrisCompat {
 
     @Override
     public void recompile() {
-        // TODO
+        try {
+            Iris.reload();
+        } catch (IOException e) {
+            Veil.LOGGER.error("Failed to reload Iris shaders", e);
+        }
     }
 
     @Override

@@ -2,7 +2,7 @@ package foundry.veil.ext;
 
 import foundry.veil.impl.TickTaskSchedulerImpl;
 
-import javax.annotation.Nullable;
+import org.jetbrains.annotations.Nullable;
 
 public interface MinecraftServerExtension {
 

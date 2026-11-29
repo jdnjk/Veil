@@ -22,9 +22,9 @@ public class FabricRegistrationFactory implements RegistrationProvider.Factory {
     @SuppressWarnings("unchecked")
     @Override
     public <T> RegistrationProvider<T> create(ResourceKey<? extends Registry<T>> key, String modId) {
-        Registry<?> reg = BuiltInRegistries.REGISTRY.get(key.location());
+        Registry<?> reg = BuiltInRegistries.REGISTRY.getValue(key.identifier());
         if (reg == null) {
-            reg = FabricRegistryBuilder.createSimple((ResourceKey<Registry<T>>) key).buildAndRegister();
+            reg = FabricRegistryBuilder.create((ResourceKey<Registry<T>>) key).buildAndRegister();
         }
         return new Provider<>(modId, (Registry<T>) reg);
     }
@@ -95,7 +95,7 @@ public class FabricRegistrationFactory implements RegistrationProvider.Factory {
         @SuppressWarnings("unchecked")
         @Override
         public Holder<I> asHolder() {
-            return (Holder<I>) this.registry.getHolderOrThrow((ResourceKey<T>) this.key);
+            return (Holder<I>) this.registry.getOrThrow((ResourceKey<T>) this.key);
         }
     }
 }

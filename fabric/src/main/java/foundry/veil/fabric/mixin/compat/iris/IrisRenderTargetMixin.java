@@ -9,22 +9,22 @@ import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 
-@Mixin(value = RenderTarget.class, remap = false)
+@Mixin(RenderTarget.class)
 public abstract class IrisRenderTargetMixin implements IrisRenderTargetExtension {
 
-    @Shadow
+    @Shadow(remap = false)
     private String name;
 
-    @Shadow
+    @Shadow(remap = false)
     public abstract int getMainTexture();
 
-    @Shadow
+    @Shadow(remap = false)
     public abstract int getAltTexture();
 
-    @Shadow
+    @Shadow(remap = false)
     public abstract int getWidth();
 
-    @Shadow
+    @Shadow(remap = false)
     public abstract int getHeight();
 
     @Shadow
